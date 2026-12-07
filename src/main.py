@@ -533,6 +533,14 @@ async def generate_digest(
     )
 
 
+# Registered before /digest-status/{task_id}: FastAPI matches routes in order,
+# so the parameterised route would otherwise capture "health" and return 403.
+@app.get("/digest-status/health")
+async def health_check_alt():
+    """Alternative health check endpoint."""
+    return {"status": "healthy", "version": "2.1.0"}
+
+
 @app.get("/digest-status/{task_id}", response_model=DigestStatusResponse, dependencies=[Depends(validate_api_key)])
 async def get_digest_status(task_id: str) -> DigestStatusResponse:
     """Check the status of a digest generation task."""
@@ -798,12 +806,6 @@ async def get_metrics(api_key: str = Depends(validate_api_key)):
             logfire.error(f"Failed to get recent tasks: {e}")
     
     return metrics
-
-
-@app.get("/digest-status/health")
-async def health_check_alt():
-    """Alternative health check endpoint."""
-    return {"status": "healthy", "version": "2.1.0"}
 
 
 @app.get("/ready")
