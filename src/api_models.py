@@ -51,8 +51,8 @@ class GenerateDigestResponse(BaseModel):
 class DigestStatusResponse(BaseModel):
     """Response model for checking digest generation status."""
     task_id: str
-    status: str  # "pending", "processing", "completed", "failed"
-    message: str  # Status message
+    status: str
+    message: str
     result: Optional[str] = None
     error: Optional[str] = None
     callback_url: Optional[str] = None
@@ -97,7 +97,7 @@ class OrchestrationRunResponse(BaseModel):
 class FetchStatusResponse(BaseModel):
     """Response model for checking fetch task status."""
     task_id: str
-    status: str  # "pending", "processing", "completed", "failed"
+    status: str
     message: str
     source_date: Optional[str] = None
     result: Optional[Dict[str, Any]] = None

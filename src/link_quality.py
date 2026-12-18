@@ -1,5 +1,3 @@
-"""Privacy-safe link accessibility classification from existing extraction evidence."""
-
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -41,7 +39,6 @@ class LinkQualityOutcome:
 
 
 def summarize_link_quality(outcomes: list[LinkQualityOutcome]) -> dict[str, int | float | str]:
-    """Build the bounded aggregate event recorded for one digest."""
     total = len(outcomes)
     counts = {
         status: sum(1 for outcome in outcomes if outcome.status is status)
@@ -74,7 +71,6 @@ def emit_link_quality_summary(
     *,
     emit: Callable[..., Any] | None = None,
 ) -> dict[str, int | float | str]:
-    """Emit exactly one bounded event and return its attributes."""
     summary = summarize_link_quality(outcomes)
     emitter = emit or logfire.info
     emitter("Digest link quality measured", **summary)
@@ -84,7 +80,6 @@ def emit_link_quality_summary(
 def classify_tavily_result(
     *, content: str = "", failure_error: str | None = None
 ) -> LinkQualityOutcome:
-    """Classify one target using only Tavily's existing response evidence."""
     failure_evidence = failure_error or ""
     content_evidence = content[:1000]
     has_extractable_content = len(content.strip()) >= 100

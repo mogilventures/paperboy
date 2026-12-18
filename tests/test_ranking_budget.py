@@ -1,14 +1,3 @@
-"""Regression tests for the 2026-06-27 context-length incident.
-
-50 digests, 35 failed with Fireworks 400 "prompt is too long" (~141k > 131k
-tokens). Root cause: the source-separated ranking path
-(rank_papers_only / rank_news_only) sent the full daily corpus (646 papers) to
-the LLM, bypassing the RANKING_INPUT_MAX_ARTICLES cap the mixed path already had.
-
-Secondary bug: news items carry ``url`` not ``abstract_url``; normalization
-mapped score/reason but not the URL, so every news item failed RankedArticle
-validation and the all-sources failure followed.
-"""
 import asyncio
 import json
 from types import SimpleNamespace
@@ -37,7 +26,6 @@ def client(monkeypatch):
 
 
 def _capture_prompt(client, monkeypatch):
-    """Patch the LLM call to record the user prompt and return one ranking."""
     captured = {}
 
     async def fake_call(system_prompt, user_prompt, response_model, **kwargs):
@@ -53,7 +41,6 @@ def _capture_prompt(client, monkeypatch):
 
 
 def _serialized_items(user_prompt, label):
-    """Pull the JSON array that follows e.g. 'Papers:' out of the prompt."""
     payload = user_prompt.split(f"{label}:\n", 1)[1]
     return json.loads(payload)
 
@@ -69,7 +56,7 @@ def test_large_paper_input_is_capped_before_serialization(client, monkeypatch):
     asyncio.run(client.rank_papers_only(papers, {"name": "X"}, top_n=10))
 
     serialized = _serialized_items(captured["user_prompt"], "Papers")
-    assert len(serialized) == 20  # not 646 — the provider never sees the full corpus
+    assert len(serialized) == 20
 
 
 def test_large_news_input_is_capped_before_serialization(client, monkeypatch):
@@ -86,15 +73,13 @@ def test_large_news_input_is_capped_before_serialization(client, monkeypatch):
 
 
 def test_news_item_with_url_but_no_abstract_url_validates(client):
-    """A news item carrying only 'url' must normalize into a valid RankedArticle."""
     item = {
         "title": "Some news",
         "authors": ["Reporter"],
-        "url": "https://news.example.com/story",  # no abstract_url
+        "url": "https://news.example.com/story",
         "relevance_score": 70,
         "score_reason": "relevant",
         "type": "news",
-        # no subject either
     }
     client._normalize_ranking_fields(item, content_type="news", infer_type=False)
 

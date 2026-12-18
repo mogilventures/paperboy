@@ -1,13 +1,3 @@
-"""Regression tests for the 2026-06-23 ranking shortfall.
-
-The incident produced callbacks reading
-``Ranking failed: RetryError[<Future ... raised AttributeError>]``. Root cause:
-a malformed chat-completions response (``message.content`` was None / a list of
-parts) hit ``.strip()``/``.startswith()`` and raised AttributeError, which
-tenacity then buried inside a RetryError. These tests pin the defensive
-behavior: clear ValueErrors or normalized strings, and an unwrapped, actionable
-message at the ranking layer.
-"""
 import asyncio
 from types import SimpleNamespace
 
@@ -27,7 +17,6 @@ class _FakeAsyncOpenAI:
 
 @pytest.fixture
 def chat_client(monkeypatch):
-    """An LLMClient wired to chat_completions with a no-op fake transport."""
     monkeypatch.setattr(llm_module, "AsyncOpenAI", _FakeAsyncOpenAI)
     monkeypatch.setattr(config_module.settings, "llm_provider", "fireworks", raising=False)
     monkeypatch.setattr(config_module.settings, "llm_api_mode", None, raising=False)
@@ -40,9 +29,6 @@ def _chat_response(content):
     return SimpleNamespace(choices=[SimpleNamespace(message=message)])
 
 
-# --------------------------------------------------------------------------
-# _extract_chat_content: the exact shapes that caused the incident
-# --------------------------------------------------------------------------
 def test_content_none_raises_clear_valueerror(chat_client):
     with pytest.raises(ValueError) as excinfo:
         chat_client._extract_chat_content(_chat_response(None))
@@ -98,9 +84,6 @@ def test_raw_completion_chat_none_content_raises_valueerror(chat_client):
         asyncio.run(chat_client._raw_completion("sys", "user", 0.3))
 
 
-# --------------------------------------------------------------------------
-# RetryError unwrapping
-# --------------------------------------------------------------------------
 def _retry_error(exc):
     fut = Future(1)
     fut.set_exception(exc)
@@ -112,7 +95,7 @@ def test_summarize_unwraps_retry_error():
     summary = summarize_exception(_retry_error(inner))
     assert "AttributeError" in summary
     assert "strip" in summary
-    assert "Future" not in summary  # the opaque RetryError repr is gone
+    assert "Future" not in summary
 
 
 def test_summarize_plain_exception():
@@ -121,7 +104,6 @@ def test_summarize_plain_exception():
 
 
 def test_process_ranking_response_surfaces_underlying_cause(chat_client, monkeypatch):
-    """A RetryError-wrapped AttributeError becomes an actionable callback error."""
     inner = AttributeError("'NoneType' object has no attribute 'strip'")
 
     async def boom(*args, **kwargs):

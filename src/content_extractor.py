@@ -19,12 +19,9 @@ def _utc_today() -> date:
 
 
 class ContentExtractionError(Exception):
-    """Content extraction failed"""
     pass
 
 class TavilyExtractor:
-    """Extracts full content with rate limiting and batch processing."""
-    
     def __init__(
         self,
         client: httpx.AsyncClient | None = None,
@@ -38,7 +35,7 @@ class TavilyExtractor:
         self.base_url = "https://api.tavily.com/extract"
         self.semaphore = asyncio.Semaphore(settings.extract_max_concurrent)
         self._request_count = 0
-        self._request_limit = 100  # Assumed daily limit
+        self._request_limit = 100
         self.client = client or create_http_client(
             read_timeout=settings.extract_timeout or 25.0
         )
@@ -53,21 +50,10 @@ class TavilyExtractor:
         articles: List[Dict[str, Any]],
         priority_indices: Optional[List[int]] = None
     ) -> List[Dict[str, Any]]:
-        """
-        Extract full content with intelligent prioritization.
-        
-        Args:
-            articles: List of article dicts with 'url' field
-            priority_indices: Indices of high-priority articles to extract first
-            
-        Returns:
-            Articles with added 'full_content' field
-        """
         if self._request_count >= self._request_limit:
             logfire.warn("Tavily request limit reached, skipping extraction")
             return self._add_preview_content(articles)
         
-        # Prioritize extraction
         if priority_indices:
             priority_articles = [articles[i] for i in priority_indices if i < len(articles)]
             other_articles = [a for i, a in enumerate(articles) if i not in priority_indices]
@@ -75,7 +61,6 @@ class TavilyExtractor:
         else:
             ordered_articles = articles
         
-        # Extract up to limit
         max_to_extract = min(
             settings.news_max_extract,
             self._request_limit - self._request_count,
@@ -85,13 +70,10 @@ class TavilyExtractor:
         to_extract = ordered_articles[:max_to_extract]
         not_extracted = ordered_articles[max_to_extract:]
         
-        # Batch extraction
         extracted = await self._batch_extract(to_extract)
         
-        # Add preview content for non-extracted
         not_extracted = self._add_preview_content(not_extracted)
         
-        # Maintain original order
         result = []
         extracted_map = {a['url']: a for a in extracted}
         not_extracted_map = {a['url']: a for a in not_extracted}
@@ -108,19 +90,12 @@ class TavilyExtractor:
         return result
     
     async def extract_single(self, url: str) -> Optional[Dict[str, Any]]:
-        """Backward-compatible content extraction for callers not using quality data."""
         outcome = await self.extract_single_with_quality(url)
         if not outcome.extraction_success:
             return None
         return {"content": outcome.content, "extraction_success": True}
 
     async def extract_single_with_quality(self, url: str) -> LinkQualityOutcome:
-        """Extract and classify one link from a single Tavily request.
-
-        Classification consumes only the response already needed for summary
-        generation. It never probes the publisher URL and never logs the URL,
-        title, body, or raw provider error.
-        """
         if self._rate_limited_on == self._today():
             return LinkQualityOutcome(LinkAccessStatus.UNKNOWN, False)
 
@@ -138,9 +113,6 @@ class TavilyExtractor:
                 )
                 self._request_count += 1
 
-                # Preserve one bounded retry for transient provider failures.
-                # Deterministic target failures (including failed_results) are
-                # classified from this response and never fetched again.
                 if (response.status_code == 429 or response.status_code >= 500) and attempt == 0:
                     await self._sleep(1)
                     continue
@@ -185,7 +157,6 @@ class TavilyExtractor:
         return LinkQualityOutcome(LinkAccessStatus.UNKNOWN, False)
     
     async def _batch_extract(self, articles: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-        """Extract articles in batches."""
         tasks = []
         for article in articles:
             task = self._extract_with_semaphore(article)
@@ -211,17 +182,15 @@ class TavilyExtractor:
         return extracted_articles
     
     async def _extract_with_semaphore(self, article: Dict[str, Any]) -> str:
-        """Extract single article with rate limiting."""
         async with self.semaphore:
-            await asyncio.sleep(0.5)  # Rate limiting
+            await asyncio.sleep(0.5)
             return await self._extract_single(article['url'])
     
     @retry(
-        stop=stop_after_attempt(2),  # Fewer retries to conserve quota
+        stop=stop_after_attempt(2),
         wait=wait_exponential(multiplier=1, min=1, max=5)
     )
     async def _extract_single(self, url: str) -> str:
-        """Extract content from a single URL."""
         try:
             response = await self.client.post(
                 self.base_url,
@@ -230,7 +199,7 @@ class TavilyExtractor:
                     "urls": [url],
                     "include_images": False,
                     "include_links": False,
-                    "include_formatting": False  # Reduce response size
+                    "include_formatting": False
                 }
             )
             response.raise_for_status()
@@ -239,10 +208,8 @@ class TavilyExtractor:
             
             if data.get('results') and len(data['results']) > 0:
                 result = data['results'][0]
-                # Try both 'raw_content' and 'content' fields for compatibility
                 content = result.get('raw_content', '') or result.get('content', '')
                 
-                # Validate content
                 if len(content) < 100:
                     raise ContentExtractionError(f"Extracted content too short: {len(content)} chars for {url}")
                 
@@ -257,12 +224,11 @@ class TavilyExtractor:
                 
         except httpx.HTTPStatusError as e:
             if e.response.status_code == 429:
-                self._request_limit = self._request_count  # Update limit
+                self._request_limit = self._request_count
                 raise ContentExtractionError("Rate limit exceeded")
             raise
     
     def _add_preview_content(self, articles: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-        """Add preview content as fallback."""
         for article in articles:
             if not article.get('full_content'):
                 preview = article.get('content_preview', '')
@@ -272,6 +238,5 @@ class TavilyExtractor:
         return articles
     
     async def close(self):
-        """Close the internally owned HTTP client."""
         if self._owns_client:
             await self.client.aclose()

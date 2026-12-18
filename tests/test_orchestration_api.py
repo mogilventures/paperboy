@@ -1,5 +1,3 @@
-"""Behavioral tests for protected orchestration operations."""
-
 import asyncio
 from datetime import date
 

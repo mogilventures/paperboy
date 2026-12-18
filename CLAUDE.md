@@ -105,6 +105,20 @@ uvicorn src.main:app --reload --host 0.0.0.0 --port 8000
 # Consider adding ruff and mypy in the future
 ```
 
+## Code comments
+
+Do not write code comments. Names, types, structure, tests, and commit messages carry intent. Comments go stale and mislead future agents.
+
+The only comments allowed:
+
+- **External blocker or dependency note with a link.** The code is shaped by something outside the repo: an upstream bug, a vendor API change, a pending decision, or a known issue. The comment states the constraint in one line and links the source (GitHub issue, Slack URL, Linear ticket, vendor changelog). Delete it when the blocker is resolved.
+- **Tool directives** that change tool behaviour: `eslint-disable`, `@ts-expect-error`, `biome-ignore`, `# noqa`, `# type: ignore`, `//go:build`, `# shellcheck disable`, shebangs, `/** @jsxImportSource */`, JSDoc `@type` annotations in checked JS, and similar.
+- **License or copyright headers.**
+- **Public API docs**: docstrings/JSDoc on symbols a published package exports for outside consumers (SDKs, libraries).
+- **Text consumed at runtime**: docstrings or descriptions that a framework reads, such as LLM tool descriptions, Pydantic/Zod schema descriptions, CLI help, and OpenAPI summaries. These are data, not comments.
+
+Never leave commented-out code, TODOs without a linked ticket, section banners, or comments restating what the code does. When you touch code that has a disallowed comment, delete the comment.
+
 ## Architecture Overview
 
 For detailed architecture with Mermaid diagrams, see PROJECT_ARCH.md. For contribution guidelines, see CONTRIBUTING.md.

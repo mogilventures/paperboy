@@ -1,14 +1,3 @@
-"""Focused tests for the reasoning_content fallback in _extract_chat_content.
-
-Fireworks reasoning models (e.g. gpt-oss-120b) may return message.content as
-None or empty while putting the actual answer in message.reasoning_content.
-_extract_chat_content must fall back to reasoning_content instead of failing
-(which previously opened the circuit breaker and degraded every digest).
-
-These exercise _extract_chat_content directly with SimpleNamespace stubs; no
-network or AsyncOpenAI mocking is needed since the method only reads
-self.provider and the response shape.
-"""
 from types import SimpleNamespace
 
 import pytest
@@ -17,7 +6,6 @@ from src.llm_client import LLMClient
 
 
 def _client():
-    """Build an LLMClient without running __init__ (only self.provider is used)."""
     client = LLMClient.__new__(LLMClient)
     client.provider = "fireworks"
     return client

@@ -1,10 +1,3 @@
-"""/digest-status/health must not be shadowed by /digest-status/{task_id}.
-
-FastAPI matches routes in registration order. If the authenticated
-``/digest-status/{task_id}`` route is registered first, a request for
-``/digest-status/health`` is treated as task_id="health" and rejected with 403.
-"""
-
 import asyncio
 
 import httpx

@@ -1,13 +1,3 @@
-"""
-Render a local HTML preview of the Paperboy digest email.
-
-Usage:
-  python -m paperboy.src.scripts.render_email_preview
-
-Output:
-  ./paperboy/src/scripts/out/digest_preview.html
-"""
-
 from __future__ import annotations
 
 from pathlib import Path

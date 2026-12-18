@@ -1,5 +1,3 @@
-"""Behavioral tests for the UTC daily orchestration scheduler."""
-
 import asyncio
 from datetime import datetime, timezone
 

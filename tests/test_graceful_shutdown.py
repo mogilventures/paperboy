@@ -1,5 +1,3 @@
-"""Shutdown behavior needed by Uvicorn-hosted background orchestration."""
-
 import asyncio
 
 from src.graceful_shutdown import GracefulShutdown

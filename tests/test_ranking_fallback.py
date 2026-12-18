@@ -1,10 +1,3 @@
-"""Service-level tests: one source failing to rank must not sink the digest.
-
-Incident on 2026-06-23: paper *or* news ranking raising an AttributeError
-failed the entire digest. The digest service now ranks each source
-independently — if at least one source ranks, the digest proceeds; only when
-all attempted sources fail does it fail, with an actionable message.
-"""
 import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -41,8 +34,6 @@ def service(monkeypatch):
     monkeypatch.setattr(llm_module, "AsyncOpenAI", _FakeAsyncOpenAI)
     monkeypatch.setattr(config_module.settings, "llm_provider", "openai", raising=False)
     monkeypatch.setattr(config_module.settings, "openai_api_key", "sk-test", raising=False)
-    # TaskStateManager builds a real Supabase client at construction; the
-    # ranking-isolation logic never touches it, so stub it out entirely.
     monkeypatch.setattr(dse, "TaskStateManager", lambda: AsyncMock())
     svc = EnhancedDigestService()
     svc.state_manager = AsyncMock()
@@ -59,7 +50,6 @@ def _stub_sources(monkeypatch, svc):
         }
 
     monkeypatch.setattr(svc, "_load_daily_sources", fake_load)
-    # Downstream of ranking — return trivially so we observe the ranking branch.
     monkeypatch.setattr(svc, "_process_papers_parallel", AsyncMock(return_value=[]))
     monkeypatch.setattr(svc, "_process_news_parallel",
                         AsyncMock(return_value=[{"type": "news", "title": "N1"}]))
@@ -87,7 +77,6 @@ def test_paper_ranking_failure_still_completes_when_news_succeeds(service, monke
         digest_sources={"arxiv": True, "news_api": True},
     ))
 
-    # Digest completed (news carried it) — the all-failed branch was NOT taken.
     assert complete.await_count == 1
     result_arg = complete.await_args.args[1]
     assert result_arg == "<html>ok</html>"
@@ -226,7 +215,6 @@ def test_both_ranking_failures_fail_with_actionable_message(service, monkeypatch
         digest_sources={"arxiv": True, "news_api": True},
     ))
 
-    # Did not "complete"; sent a failed callback naming both sources.
     assert complete.await_count == 0
     assert sent["status"] == "failed"
     assert "papers:" in sent["message"] and "news:" in sent["message"]

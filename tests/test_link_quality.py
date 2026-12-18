@@ -1,5 +1,3 @@
-"""Behavioral tests for privacy-safe link-quality classification."""
-
 import asyncio
 
 import httpx
@@ -198,7 +196,7 @@ def test_repeated_rate_limit_suppresses_more_requests_for_the_utc_day(monkeypatc
 
     assert first.status is LinkAccessStatus.UNKNOWN
     assert second.status is LinkAccessStatus.UNKNOWN
-    assert len(requests) == 2  # first attempt + one retry; second URL is suppressed
+    assert len(requests) == 2
 
 
 def test_summary_reports_percentages_without_link_or_user_data() -> None:

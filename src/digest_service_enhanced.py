@@ -1,6 +1,3 @@
-"""
-Enhanced DigestService with circuit breakers and caching.
-"""
 import asyncio
 from typing import List, Dict, Any, Optional
 from datetime import datetime, timezone
@@ -31,27 +28,22 @@ from .http_utils import send_webhook_callback
 
 
 class EnhancedDigestService:
-    """Main service for generating paper digests with enhanced reliability."""
-
     def __init__(self):
         self.llm_client = LLMClient()
         self.fetcher = ArxivFetcher()
         self.state_manager = TaskStateManager()
-        self.daily_sources_manager = None  # Will be injected from main.py
+        self.daily_sources_manager = None
         
-        # Always initialize circuit breakers with reasonable defaults
-        # This will be injected from main.py if available, otherwise use in-memory fallback
         try:
-            self.circuit_breakers = ServiceCircuitBreakers()  # In-memory fallback
+            self.circuit_breakers = ServiceCircuitBreakers()
             logfire.info("Circuit breakers initialized with in-memory fallback")
         except Exception as e:
             logfire.error("Failed to initialize circuit breakers: {error}", error=str(e))
             self.circuit_breakers = None
         
-        self.cache = None  # Will be injected from main.py
+        self.cache = None
         self.link_quality_reporter = emit_link_quality_summary
         
-        # Initialize news components only if enabled
         self.news_fetcher = None
         self.content_extractor = None
 
@@ -67,27 +59,21 @@ class EnhancedDigestService:
                 logfire.error("Failed to initialize news components", extra={"error": str(e)})
 
     def _generate_tldr_summary(self, articles: List[ArticleAnalysis], user_info: Dict[str, Any]) -> List[Dict[str, str]]:
-        """Generate TL;DR bullet points for the executive summary."""
         tldr_items = []
 
         try:
-            # Separate papers and news for balanced representation
             papers = [a for a in articles if a.type != ContentType.NEWS]
             news = [a for a in articles if a.type == ContentType.NEWS]
 
-            # Take top items from each category
             top_papers = sorted(papers, key=lambda x: x.relevance_score, reverse=True)[:3]
             top_news = sorted(news, key=lambda x: x.relevance_score, reverse=True)[:2]
 
-            # Combine and sort by relevance
             top_articles = sorted(top_papers + top_news, key=lambda x: x.relevance_score, reverse=True)
 
             for article in top_articles:
-                # Extract the most important point based on type
                 if article.type == ContentType.NEWS:
                     summary = f"<strong>{article.title}:</strong> {self._simplify_content(article.summary.split('.')[0], 100)}"
                 else:
-                    # For papers, use the first key finding
                     if article.key_findings:
                         summary = f"<strong>{self._simplify_content(article.title, 60)}:</strong> {article.key_findings[0]}"
                     else:
@@ -102,7 +88,6 @@ class EnhancedDigestService:
             return tldr_items
         except Exception as e:
             logfire.error(f"Error generating TL;DR summary: {e}")
-            # Return simple fallback
             return [{
                 'summary': f"<strong>{articles[0].title if articles else 'No articles'}:</strong> Summary unavailable",
                 'relevance_score': 0,
@@ -110,26 +95,24 @@ class EnhancedDigestService:
             }]
 
     def _calculate_total_reading_time(self, articles: List[ArticleAnalysis]) -> int:
-        """Calculate total reading time based on article types."""
         try:
             total_time = 0
             for article in articles:
                 if article.type == ContentType.NEWS:
-                    total_time += 3  # 3 minutes for news
+                    total_time += 3
                 else:
-                    total_time += 5  # 5 minutes for papers
-            return max(1, total_time)  # At least 1 minute
+                    total_time += 5
+            return max(1, total_time)
         except Exception as e:
             logfire.error(f"Error calculating reading time: {e}")
-            return len(articles) * 4  # Default 4 minutes per article
+            return len(articles) * 4
 
     def _categorize_articles_by_relevance(self, articles: List[ArticleAnalysis]) -> Dict[str, List[ArticleAnalysis]]:
-        """Categorize articles into relevance buckets."""
         categories = {
-            'critical': [],     # 90-100 score
-            'important': [],    # 70-89 score
-            'interesting': [],  # 50-69 score
-            'quick_scan': []    # Below 50 or remaining items
+            'critical': [],
+            'important': [],
+            'interesting': [],
+            'quick_scan': []
         }
 
         try:
@@ -145,18 +128,15 @@ class EnhancedDigestService:
                     categories['quick_scan'].append(article)
         except Exception as e:
             logfire.error(f"Error categorizing articles: {e}")
-            # Return all articles as 'interesting' as fallback
             categories['interesting'] = articles
 
         return categories
 
     def _simplify_content(self, text: str, max_length: int = 150) -> str:
-        """Simplify and truncate content for better readability."""
         if not text:
             return ""
 
         try:
-            # Remove jargon and simplify
             replacements = {
                 'This paper presents': 'Researchers found',
                 'The study demonstrates': 'The study shows',
@@ -175,14 +155,11 @@ class EnhancedDigestService:
                 text = text.replace(old, new)
                 text = text.replace(old.lower(), new.lower())
 
-            # Truncate to max length at sentence boundary
             if len(text) > max_length:
-                # Find the last period within max_length
                 truncate_point = text.rfind('.', 0, max_length)
                 if truncate_point > 0:
                     text = text[:truncate_point + 1]
                 else:
-                    # No period found, truncate at word boundary
                     truncate_point = text.rfind(' ', 0, max_length - 3)
                     text = text[:truncate_point] + '...' if truncate_point > 0 else text[:max_length-3] + '...'
 
@@ -192,14 +169,12 @@ class EnhancedDigestService:
             return text[:max_length] if len(text) > max_length else text
 
     async def _load_daily_sources(self, source_date: str = None) -> Optional[Dict[str, Any]]:
-        """Load daily sources from the database."""
         if not self.daily_sources_manager:
             logfire.error("Daily sources manager not initialized")
             return None
         
         try:
             if source_date:
-                # Load sources for specific date
                 sources = await self.daily_sources_manager.get_sources_for_date(source_date)
                 if sources:
                     logfire.info("Loaded sources for specific date", extra={"source_date": source_date})
@@ -208,7 +183,6 @@ class EnhancedDigestService:
                     logfire.warn("No sources found for specified date", extra={"source_date": source_date})
                     return None
             else:
-                # Load latest available sources
                 sources = await self.daily_sources_manager.get_latest_sources()
                 if sources:
                     logfire.info("Loaded latest available sources", extra={"source_date": sources.get('source_date')})
@@ -222,13 +196,10 @@ class EnhancedDigestService:
             return None
 
     async def generate_digest(self, task_id: str, user_info: Dict[str, Any], callback_url: str = None, target_date: str = None, top_n_articles: int = None, digest_sources: Optional[Dict[str, bool]] = None, top_n_news: int = None, source_date: str = None) -> None:
-        """Generate a complete digest for the user using pre-fetched sources."""
         try:
-            # Set default digest sources if not provided
             if digest_sources is None:
                 digest_sources = {"arxiv": True, "news_api": settings.news_enabled}
             
-            # Determine which source date to use (source_date parameter takes precedence over target_date)
             effective_source_date = source_date or target_date
             
             await self.state_manager.update_task_with_source_date(
@@ -237,14 +208,12 @@ class EnhancedDigestService:
                 source_date=effective_source_date
             )
 
-            # Load pre-fetched sources
             daily_sources = await self._load_daily_sources(effective_source_date)
             if not daily_sources:
                 error_msg = f"No pre-fetched sources available for date: {effective_source_date or 'latest'}"
                 await self._complete_task(task_id, error_msg, callback_url)
                 return
             
-            # Extract sources based on digest preferences
             articles = []
             news_articles = []
             used_source_date = daily_sources.get('source_date')
@@ -255,22 +224,17 @@ class EnhancedDigestService:
 
             if digest_sources.get("news_api", False):
                 news_articles = daily_sources.get('news_articles', [])
-                # Normalize author field to authors list for backward compatibility
                 for article in news_articles:
                     if 'author' in article and 'authors' not in article:
                         article['authors'] = [article['author']] if article['author'] else []
                 logfire.info("Loaded news articles from pre-fetched sources", extra={"count": len(news_articles), "source_date": used_source_date})
 
-            # Check if we have any content to process
             all_content = articles + news_articles
             if not all_content:
                 sources_requested = [k for k, v in digest_sources.items() if v]
                 await self._complete_task(task_id, f"No content found in pre-fetched sources for: {', '.join(sources_requested)}", callback_url)
                 return
 
-            # Separate ranking for papers and news. Each source is ranked
-            # independently so a failure in one (e.g. an LLM response-shape
-            # error) cannot sink a digest the other source could still produce.
             ranked_papers = []
             ranked_news = []
             ranking_errors: List[str] = []
@@ -280,7 +244,6 @@ class EnhancedDigestService:
                 DigestStatus(status=TaskStatus.PROCESSING, message=f"Ranking content separately...")
             )
 
-            # Rank papers separately if available
             if articles:
                 top_n_papers = top_n_articles if top_n_articles is not None else settings.top_n_articles
                 await self.state_manager.update_task(
@@ -296,7 +259,6 @@ class EnhancedDigestService:
                     observability.capture_exception(e, stage="rank_papers", task_id=task_id)
                     ranking_errors.append(f"papers: {msg}")
 
-            # Rank news separately if available
             if news_articles:
                 top_n_news_final = top_n_news if top_n_news is not None else settings.top_n_news
                 await self.state_manager.update_task(
@@ -312,11 +274,8 @@ class EnhancedDigestService:
                     observability.capture_exception(e, stage="rank_news", task_id=task_id)
                     ranking_errors.append(f"news: {msg}")
 
-            # Check if we have any ranked content
             all_ranked = ranked_papers + ranked_news
             if not all_ranked:
-                # If both sources errored, surface an actionable message rather
-                # than the misleading "no relevant content found".
                 if ranking_errors:
                     error_msg = "Ranking failed for all sources: " + "; ".join(ranking_errors)
                     logfire.error("All ranking failed: {error}", error=error_msg)
@@ -338,14 +297,12 @@ class EnhancedDigestService:
                 )
             )
 
-            # Process papers and news in parallel with content extraction and individual summaries
             paper_summaries, news_summaries = await asyncio.gather(
                 self._process_papers_parallel(ranked_papers, user_info),
                 self._process_news_parallel(ranked_news, user_info),
                 return_exceptions=True
             )
 
-            # Handle exceptions
             if isinstance(paper_summaries, Exception):
                 logfire.error(f"Paper processing failed: {str(paper_summaries)}")
                 paper_summaries = []
@@ -363,10 +320,8 @@ class EnhancedDigestService:
                 DigestStatus(status=TaskStatus.PROCESSING, message="Creating final digest...")
             )
 
-            # Generate final HTML digest from summaries
             digest_html = await self._generate_final_digest(all_summaries, user_info)
 
-            # Determine digest type
             digest_type = "mixed"
             if articles and not news_articles:
                 digest_type = "papers_only"
@@ -396,7 +351,6 @@ class EnhancedDigestService:
 
 
     def _prepare_article_metadata(self, article: RankedArticle) -> Dict[str, Any]:
-        """Prepare article metadata for analysis."""
         if article.type == ContentType.NEWS:
             return {
                 'title': article.title,
@@ -432,7 +386,6 @@ class EnhancedDigestService:
             }
 
     def _create_fallback_analysis(self, article: RankedArticle) -> ArticleAnalysis:
-        """Create a minimal analysis when circuit breaker is open."""
         return ArticleAnalysis(
             title=article.title,
             authors=article.authors,
@@ -456,7 +409,6 @@ class EnhancedDigestService:
 
     
     async def _rank_content(self, content: List[Dict[str, Any]], user_info: Dict[str, Any], top_n: int) -> List[RankedArticle]:
-        """[Original implementation]"""
         if not content:
             return []
         
@@ -507,7 +459,6 @@ class EnhancedDigestService:
             return []
 
     async def _rank_papers(self, articles: List[Dict[str, Any]], user_info: Dict[str, Any], top_n: int = None) -> List[RankedArticle]:
-        """[Original implementation]"""
         from .config import settings
         max_articles = getattr(settings, 'ranking_input_max_articles', 20)
         articles_subset = articles[:max_articles]
@@ -522,7 +473,6 @@ class EnhancedDigestService:
         return ranked
 
     async def _analyze_papers(self, ranked_articles: List[RankedArticle], user_info: Dict[str, Any]) -> List[ArticleAnalysis]:
-        """[Original implementation]"""
         batch_size = 3
         analyses = []
 
@@ -549,7 +499,6 @@ class EnhancedDigestService:
         return analyses
 
     async def _fetch_and_analyze_article(self, article: RankedArticle, user_info: Dict[str, Any]) -> ArticleAnalysis:
-        """[Original implementation]"""
         try:
             if article.type == ContentType.NEWS:
                 content = getattr(article, 'full_content', '') or getattr(article, 'content_preview', '')
@@ -579,35 +528,26 @@ class EnhancedDigestService:
             raise
 
     def _generate_html(self, articles: List[ArticleAnalysis], user_info: Dict[str, Any]) -> str:
-        """Generate simple, newspaper-style HTML digest using template approach."""
         try:
             return self._generate_html_template(articles, user_info)
         except Exception as e:
             logfire.error(f"Error generating HTML digest: {e}")
-            # Simple fallback if there are any issues
             return self._generate_fallback_html(articles, user_info, str(e))
 
     def _generate_html_template(self, articles: List[ArticleAnalysis], user_info: Dict[str, Any]) -> str:
-        """Generate HTML using the original template-based method (fallback)."""
         try:
-            # Generate TL;DR summary
             tldr_items = self._generate_tldr_summary(articles, user_info)
 
-            # Calculate stats
             papers = [a for a in articles if a.type != ContentType.NEWS]
             news = [a for a in articles if a.type == ContentType.NEWS]
             total_reading_time = self._calculate_total_reading_time(articles)
 
-            # Categorize articles
             categorized = self._categorize_articles_by_relevance(articles)
 
-            # Build HTML
             html_parts = [self._generate_html_header(user_info, len(papers), len(news), total_reading_time)]
 
-            # Add TL;DR section
             html_parts.append(self._generate_tldr_section(tldr_items, len(articles), total_reading_time))
 
-            # Add categorized content sections
             if categorized['critical'] or categorized['important']:
                 html_parts.append(self._generate_priority_section(
                     categorized['critical'] + categorized['important'],
@@ -631,7 +571,6 @@ class EnhancedDigestService:
             raise
 
     def _generate_fallback_html(self, articles: List[ArticleAnalysis], user_info: Dict[str, Any], error_msg: str) -> str:
-        """Generate a simple fallback HTML if the main generation fails."""
         current_date = datetime.now().strftime("%B %d, %Y")
         user_name = user_info.get('name', 'User')
         
@@ -667,7 +606,6 @@ class EnhancedDigestService:
         return fallback_html
 
     def _generate_html_header(self, user_info: Dict[str, Any], papers_count: int, news_count: int, total_time: int) -> str:
-        """Generate simple, newspaper-style HTML header optimized for email clients."""
         try:
             current_date = datetime.now().strftime("%A, %B %d, %Y")
             user_name = user_info.get('name', 'User')
@@ -839,7 +777,6 @@ class EnhancedDigestService:
 """
 
     def _generate_tldr_section(self, tldr_items: List[Dict[str, str]], total_items: int, total_time: int) -> str:
-        """Generate simple executive summary section."""
         if not tldr_items:
             return ""
 
@@ -859,18 +796,15 @@ class EnhancedDigestService:
             return ""
 
     def _generate_priority_section(self, articles: List[ArticleAnalysis], section_title: str) -> str:
-        """Generate simple article section."""
         if not articles:
             return ""
 
         try:
-            # Clean up section title
             clean_title = section_title.replace("🎯 ", "").replace("📚 ", "").replace("🔬 ", "")
             
             articles_html = []
-            for article in articles[:4]:  # Limit to 4 articles per section
+            for article in articles[:4]:
                 
-                # Determine priority text
                 if article.relevance_score >= 90:
                     priority = "HIGH PRIORITY"
                 elif article.relevance_score >= 80:
@@ -878,25 +812,20 @@ class EnhancedDigestService:
                 else:
                     priority = "NOTEWORTHY"
 
-                # Get article type
                 article_type = "NEWS" if article.type == ContentType.NEWS else "RESEARCH"
                 
-                # Create summary
                 if article.type == ContentType.NEWS:
                     summary = self._simplify_content(article.summary, 150)
                 else:
                     summary = self._simplify_content(article.importance, 150)
 
-                # Get relevance
                 relevance = self._simplify_content(article.relevance_to_user, 200)
 
-                # Key insight
                 if article.key_findings and len(article.key_findings) > 0:
                     key_insight = self._simplify_content(article.key_findings[0], 150)
                 else:
                     key_insight = self._simplify_content(article.recommended_action, 150)
 
-                # URLs
                 abstract_url = str(article.abstract_url) if article.abstract_url else "#"
                 pdf_url = str(article.pdf_url) if article.pdf_url else ""
 
@@ -934,23 +863,19 @@ class EnhancedDigestService:
             return ""
 
     def _generate_quick_scan_section(self, articles: List[ArticleAnalysis]) -> str:
-        """Generate simple quick scan section."""
         if not articles:
             return ""
 
         try:
             items = []
-            for article in articles[:8]:  # Show more items in quick scan
-                # Truncate title
+            for article in articles[:8]:
                 title = article.title
                 if len(title) > 80:
                     title = title[:77] + "..."
                 
-                # Get type and score
                 article_type = "📰" if article.type == ContentType.NEWS else "📄"
                 score = f"({article.relevance_score}/100)"
                 
-                # URL
                 url = str(article.abstract_url) if article.abstract_url else "#"
                 
                 item_html = f"""
@@ -972,7 +897,6 @@ class EnhancedDigestService:
             return ""
 
     def _generate_html_footer(self, total_items: int) -> str:
-        """Generate simple footer."""
         try:
             papers_processed = total_items * 4
             time_saved = max(30, total_items * 15)
@@ -996,7 +920,6 @@ class EnhancedDigestService:
         user_info: Dict[str, Any],
         top_n: int
     ) -> List[RankedArticle]:
-        """Rank research papers separately using circuit breaker protection."""
         if not papers:
             return []
         
@@ -1029,7 +952,6 @@ class EnhancedDigestService:
         user_info: Dict[str, Any],
         top_n: int
     ) -> List[RankedArticle]:
-        """Rank news articles separately using circuit breaker protection."""
         if not news_articles:
             return []
         
@@ -1063,7 +985,6 @@ class EnhancedDigestService:
         *,
         reason: str = "Circuit breaker active - default ranking",
     ) -> List[RankedArticle]:
-        """Create deterministic ranked articles when LLM ranking is unavailable."""
         fallback_ranked = []
         for i, item in enumerate(items):
             try:
@@ -1072,7 +993,7 @@ class EnhancedDigestService:
                     authors=item.get('authors') or ([item['author']] if item.get('author') else ['Unknown']),
                     subject=item.get('subject', 'news' if content_type == 'news' else 'cs.AI'),
                     score_reason=reason,
-                    relevance_score=100 - (i * 10),  # Decreasing scores
+                    relevance_score=100 - (i * 10),
                     abstract_url=item.get('abstract_url', item.get('url', 'https://example.com')),
                     html_url=item.get('html_url'),
                     pdf_url=item.get('pdf_url'),
@@ -1089,7 +1010,6 @@ class EnhancedDigestService:
         papers: List[RankedArticle],
         user_info: Dict[str, Any]
     ) -> List[Dict[str, Any]]:
-        """Process papers in parallel to generate individual summaries."""
         if not papers:
             return []
         
@@ -1098,11 +1018,10 @@ class EnhancedDigestService:
         async def process_single_paper(paper: RankedArticle) -> Dict[str, Any]:
             async with semaphore:
                 try:
-                    # Convert RankedArticle to dict for summarization
                     paper_dict = {
                         'title': paper.title,
                         'authors': paper.authors,
-                        'abstract': paper.subject,  # Use subject as abstract for now
+                        'abstract': paper.subject,
                         'content_preview': paper.score_reason,
                         'relevance_score': paper.relevance_score,
                         'score_reason': paper.score_reason,
@@ -1110,7 +1029,6 @@ class EnhancedDigestService:
                         'pdf_url': paper.pdf_url
                     }
                     
-                    # Get individual summary using circuit breaker
                     breaker = self.circuit_breakers.get('openai')
                     summary = await breaker.call(
                         self.llm_client.summarize_single_paper,
@@ -1131,11 +1049,9 @@ class EnhancedDigestService:
                         'abstract_url': paper.abstract_url
                     }
         
-        # Process all papers in parallel
         tasks = [process_single_paper(paper) for paper in papers]
         summaries = await asyncio.gather(*tasks, return_exceptions=True)
         
-        # Filter out exceptions
         valid_summaries = [s for s in summaries if not isinstance(s, Exception)]
         logfire.info(f"Processed {len(valid_summaries)} paper summaries")
         
@@ -1146,7 +1062,6 @@ class EnhancedDigestService:
         news_articles: List[RankedArticle], 
         user_info: Dict[str, Any]
     ) -> List[Dict[str, Any]]:
-        """Process news articles in parallel with Tavily extraction and summaries."""
         if not news_articles:
             return []
         
@@ -1161,8 +1076,6 @@ class EnhancedDigestService:
                     extraction_success=False,
                 )
                 try:
-                    # Reuse the Tavily request already made for summarization to
-                    # classify accessibility. Never probe the publisher URL.
                     full_content = ""
                     if self.content_extractor:
                         try:
@@ -1172,18 +1085,14 @@ class EnhancedDigestService:
                             if quality.extraction_success:
                                 full_content = quality.content
                         except Exception:
-                            # Extraction observability must never prevent the
-                            # existing preview-based summary fallback.
                             quality = LinkQualityOutcome(
                                 LinkAccessStatus.UNKNOWN, False
                             )
                             logfire.warn("Tavily extraction unavailable; using preview")
 
-                    # Fallback to preview content if extraction failed
                     if not full_content:
-                        full_content = article.score_reason  # Use score reason as preview
+                        full_content = article.score_reason
                     
-                    # Convert RankedArticle to dict for summarization
                     article_dict = {
                         'title': article.title,
                         'url': str(article.abstract_url),
@@ -1194,7 +1103,6 @@ class EnhancedDigestService:
                         'score_reason': article.score_reason
                     }
                     
-                    # Get individual summary using circuit breaker  
                     breaker = self.circuit_breakers.get('openai')
                     summary = await breaker.call(
                         self.llm_client.summarize_single_news,
@@ -1217,7 +1125,6 @@ class EnhancedDigestService:
                         'url': str(article.abstract_url)
                     }, quality)
 
-        # Process all news articles in parallel
         tasks = [process_single_news(article) for article in news_articles]
         processed = await asyncio.gather(*tasks, return_exceptions=True)
 
@@ -1247,19 +1154,11 @@ class EnhancedDigestService:
         summaries: List[Dict[str, Any]],
         user_info: Dict[str, Any]
     ) -> str:
-        """Generate final HTML digest from individual summaries.
-
-        Uses Jinja2 templates when USE_PYTHON_EMAIL_TEMPLATES=true (default),
-        otherwise falls back to LLM-generated HTML.
-        """
-        # Step 1: Python Email Templates - Use Jinja2 rendering when enabled
         if settings.use_python_email_templates:
             logfire.info("Using Python email templates (Jinja2) for digest rendering")
             try:
-                # Build structured data from summaries
                 digest_data = await self.llm_client.create_digest_data(summaries, user_info)
 
-                # Render HTML via Jinja2 template
                 html = render_digest_html(digest_data)
 
                 logfire.info(
@@ -1271,9 +1170,7 @@ class EnhancedDigestService:
 
             except Exception as e:
                 logfire.error(f"Template rendering failed, falling back to LLM: {str(e)}")
-                # Fall through to LLM-based generation as backup
 
-        # Original LLM-based HTML generation (fallback or when feature flag is disabled)
         logfire.info("Using LLM-based HTML generation for digest")
         try:
             breaker = self.circuit_breakers.get('openai')
@@ -1298,7 +1195,6 @@ class EnhancedDigestService:
         source_date: str = None,
         digest_type: str = None
     ) -> None:
-        """Mark task as completed and send callback if needed."""
         await self.state_manager.update_task_with_source_date(
             task_id,
             DigestStatus(

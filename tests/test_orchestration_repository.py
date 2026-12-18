@@ -1,5 +1,3 @@
-"""Boundary tests for Supabase orchestration persistence."""
-
 import asyncio
 from datetime import date
 from types import SimpleNamespace
