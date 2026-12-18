@@ -1,5 +1,3 @@
-"""Supabase persistence for durable daily digest orchestration."""
-
 from __future__ import annotations
 
 import uuid
@@ -16,8 +14,6 @@ def _utc_now() -> datetime:
 
 
 class SupabaseOrchestrationRepository:
-    """Persist run claims and per-user delivery checkpoints in Supabase."""
-
     def __init__(
         self,
         client: Client,

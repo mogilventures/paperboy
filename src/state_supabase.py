@@ -1,5 +1,3 @@
-"""Supabase-based state management for Paperboy."""
-# Updated: 2025-11-13 - Retention policy changes
 import os
 from typing import Optional, List, Dict, Any
 from datetime import datetime, timedelta
@@ -11,8 +9,6 @@ from .models import DigestStatus, TaskStatus, ArticleAnalysis
 
 
 class TaskStateManager:
-    """Task state manager using Supabase for persistence."""
-    
     def __init__(self, client: Client = None):
         self.supabase_url = os.getenv('SUPABASE_URL')
         self.supabase_key = os.getenv('SUPABASE_KEY')
@@ -25,7 +21,6 @@ class TaskStateManager:
         logfire.info("TaskStateManager initialized with Supabase")
     
     async def create_task(self, task_id: str, status: DigestStatus, user_info: Dict[str, Any] = None) -> None:
-        """Create a new task - simplified version"""
         data = {
             'task_id': task_id,
             'status': status.status.value,
@@ -33,15 +28,12 @@ class TaskStateManager:
             'result': status.result,
             'user_info': user_info,
             'created_at': datetime.now().isoformat()
-            # expires_at uses database default (1 year)
         }
 
         self.client.table(self.table).insert(data).execute()
         logfire.info(f"Task {task_id} created")
     
     async def update_task(self, task_id: str, status: DigestStatus) -> None:
-        """Update task - simplified version"""
-        # Prepare articles data if present
         articles_data = None
         if status.articles:
             articles_data = [
@@ -61,13 +53,11 @@ class TaskStateManager:
         logfire.info(f"Task {task_id} updated to status {status.status.value}")
     
     async def get_task(self, task_id: str) -> Optional[DigestStatus]:
-        """Get task status from Supabase."""
         response = self.client.table(self.table).select("*").eq('task_id', task_id).execute()
         
         if response.data and len(response.data) > 0:
             data = response.data[0]
             
-            # Reconstruct articles if present
             articles = None
             if data.get('articles'):
                 articles = []
@@ -87,15 +77,8 @@ class TaskStateManager:
         return None
     
     async def cleanup_old_tasks(self, max_age_hours: int = 168) -> int:
-        """Remove expired tasks, but preserve completed digests.
-
-        Only deletes failed/pending tasks older than max_age_hours.
-        Completed digests are kept indefinitely per retention policy.
-        Default: 168 hours (1 week) for failed tasks.
-        """
         cutoff = (datetime.now() - timedelta(hours=max_age_hours)).isoformat()
 
-        # Only delete non-completed tasks
         response = self.client.table(self.table).delete().lt('created_at', cutoff).neq('status', 'completed').execute()
 
         deleted_count = len(response.data) if response.data else 0
@@ -104,26 +87,22 @@ class TaskStateManager:
         return deleted_count
     
     async def get_recent_tasks(self, limit: int = 10) -> List[Dict[str, Any]]:
-        """Get recent tasks for monitoring."""
         response = self.client.table(self.table).select("*").order('created_at', desc=True).limit(limit).execute()
         return response.data if response.data else []
     
     async def create_fetch_task(self, task_id: str, source_date: str, callback_url: str = None) -> None:
-        """Create a new fetch task record."""
         data = {
             'task_id': task_id,
             'source_date': source_date,
             'status': 'pending',
             'callback_url': callback_url,
             'created_at': datetime.now().isoformat()
-            # expires_at uses database default (if configured on fetch_tasks table)
         }
 
         self.client.table('fetch_tasks').insert(data).execute()
         logfire.info(f"Fetch task {task_id} created for date {source_date}")
     
     async def update_fetch_task(self, task_id: str, status: str, error: str = None, result: Dict[str, Any] = None) -> None:
-        """Update fetch task status."""
         data = {
             'status': status,
             'updated_at': datetime.now().isoformat()
@@ -139,7 +118,6 @@ class TaskStateManager:
         logfire.info(f"Fetch task {task_id} updated to status {status}")
     
     async def get_fetch_task(self, task_id: str) -> Optional[Dict[str, Any]]:
-        """Get fetch task status from Supabase."""
         response = self.client.table('fetch_tasks').select("*").eq('task_id', task_id).execute()
         
         if response.data and len(response.data) > 0:
@@ -148,8 +126,6 @@ class TaskStateManager:
         return None
     
     async def update_task_with_source_date(self, task_id: str, status: DigestStatus, source_date: str = None, digest_type: str = None) -> None:
-        """Update task with source_date and digest_type fields."""
-        # Prepare articles data if present
         articles_data = None
         if status.articles:
             articles_data = [
@@ -184,7 +160,6 @@ class TaskStateManager:
         callback_url: str = None,
         user_id: str = None,
     ) -> None:
-        """Create a task with source metadata and an optional owning user."""
         data = {
             'task_id': task_id,
             'status': status.status.value,
@@ -192,7 +167,6 @@ class TaskStateManager:
             'result': status.result,
             'user_info': user_info,
             'created_at': datetime.now().isoformat()
-            # expires_at uses database default (1 year)
         }
 
         if source_date:

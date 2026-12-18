@@ -1,6 +1,3 @@
-"""
-Enhanced main.py with Supabase state management, circuit breakers, and graceful shutdown.
-"""
 from fastapi import FastAPI, HTTPException, BackgroundTasks, Depends, Request
 from fastapi.responses import HTMLResponse
 from fastapi.middleware.cors import CORSMiddleware
@@ -30,7 +27,6 @@ from .models import TaskStatus, DigestStatus
 from .security import validate_api_key
 from .config import settings
 
-# Import new components
 from .state_supabase import TaskStateManager
 from .cache_supabase import HybridCache
 from .circuit_breaker import ServiceCircuitBreakers
@@ -44,11 +40,9 @@ from .orchestration_repository import SupabaseOrchestrationRepository
 from .orchestration_scheduler import DailyOrchestrationScheduler
 from .resend_email import ResendEmailSender
 
-# Configure logging
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
-# Initialize Logfire
 LOGFIRE_TOKEN = settings.logfire_token
 if not LOGFIRE_TOKEN:
     logger.error("LOGFIRE_TOKEN is missing! Logs will NOT be sent to Logfire.")
@@ -59,17 +53,14 @@ else:
     except Exception as e:
         logger.exception(f"Failed to initialize logfire: {e}")
 
-# Initialize Sentry (no-op unless SENTRY_DSN is set). PII is never sent.
 if observability.init_sentry():
     logger.info("Sentry error reporting enabled")
 
-# Global instances for connection pooling
 SUPABASE_CLIENT: Optional[Client] = None
 SHUTDOWN_HANDLER: Optional[GracefulShutdown] = None
 
 
 def get_supabase_client() -> Client:
-    """Get or create Supabase client singleton."""
     global SUPABASE_CLIENT
     if SUPABASE_CLIENT is None:
         supabase_url = os.getenv('SUPABASE_URL')
@@ -78,9 +69,6 @@ def get_supabase_client() -> Client:
         if not supabase_url or not supabase_key:
             raise ValueError("SUPABASE_URL and SUPABASE_KEY must be set")
         
-        # Create Supabase client with default settings
-        # Note: Custom httpx client configuration would require modifying the postgrest client
-        # which is not easily exposed in the current supabase-py version
         SUPABASE_CLIENT = create_client(supabase_url, supabase_key)
         logger.info("Supabase client initialized")
     
@@ -91,9 +79,6 @@ def get_supabase_client() -> Client:
 
 
 def validate_environment():
-    """Validate required environment variables at startup."""
-    # API_KEY is always required for endpoint authentication. The LLM provider
-    # key requirement depends on LLM_PROVIDER (default 'openai').
     required_vars = ['API_KEY']
 
     provider = os.getenv('LLM_PROVIDER', 'openai').lower()
@@ -129,7 +114,6 @@ def validate_environment():
     if missing:
         raise RuntimeError(f"Missing required environment variables: {missing}")
     
-    # Check Supabase variables only if Supabase is enabled
     use_supabase = os.getenv('USE_SUPABASE', 'true').lower() == 'true'
     if use_supabase:
         supabase_vars = ['SUPABASE_URL', 'SUPABASE_KEY']
@@ -141,51 +125,36 @@ def validate_environment():
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Enhanced lifespan with graceful shutdown and connection management."""
-    # Validate required environment variables first
     validate_environment()
     
-    # Initialize shutdown handler
     global SHUTDOWN_HANDLER
     SHUTDOWN_HANDLER = GracefulShutdown(timeout=int(os.getenv('SHUTDOWN_TIMEOUT', '30')))
-    # Uvicorn owns SIGTERM/SIGINT. Replacing its handlers prevents lifespan
-    # teardown from starting, so shutdown is initiated from teardown below.
     
-    # Initialize Supabase state manager
     app.state.state_manager = TaskStateManager()
     
-    # Initialize Supabase client
     app.state.supabase_client = get_supabase_client()
     
-    # Initialize circuit breakers with Supabase
     app.state.circuit_breakers = ServiceCircuitBreakers(app.state.supabase_client)
     
-    # Initialize hybrid cache
     app.state.cache = HybridCache(
         app.state.supabase_client,
-        memory_ttl=300,  # 5 min memory cache
-        persistent_ttl=int(os.getenv('CACHE_TTL', '3600'))  # 1 hour persistent
+        memory_ttl=300,
+        persistent_ttl=int(os.getenv('CACHE_TTL', '3600'))
     )
     
-    # Initialize fetch sources service
     app.state.fetch_service = FetchSourcesService(
         app.state.supabase_client,
         app.state.circuit_breakers
     )
     
-    # Initialize daily sources manager
     app.state.daily_sources_manager = DailySourcesManager(app.state.supabase_client)
     
-    # Initialize digest service with enhanced components
     app.state.digest_service = DigestService()
     app.state.digest_service.state_manager = app.state.state_manager
     app.state.digest_service.circuit_breakers = app.state.circuit_breakers
     app.state.digest_service.cache = app.state.cache
     app.state.digest_service.daily_sources_manager = app.state.daily_sources_manager
 
-    # Daily orchestration is opt-in so the schema and secrets can be applied
-    # before cutover from n8n. It uses a service-role client because profiles
-    # are protected by RLS and must never be accessed with a browser key.
     app.state.orchestrator = None
     app.state.orchestration_repository = None
     app.state.orchestration_client = None
@@ -194,9 +163,6 @@ async def lifespan(app: FastAPI):
     app.state.orchestration_manual_tasks = set()
     orchestration_scheduler_task = None
 
-    # Signup welcome email (migrated off Pipedream). Independent of the daily
-    # orchestration feature flag: it only needs a Resend key and is triggered
-    # by a Supabase database webhook on `profiles` INSERT -> POST /hooks/welcome.
     app.state.welcome_email_sender = None
     if settings.resend_api_key:
         app.state.welcome_email_sender = ResendEmailSender(
@@ -263,11 +229,9 @@ async def lifespan(app: FastAPI):
             settings.orchestration_hour_utc,
         )
 
-    # Start background tasks
     cleanup_task = asyncio.create_task(cleanup_old_tasks(app))
     cache_cleanup_task = asyncio.create_task(cleanup_cache(app))
     
-    # Register shutdown tasks
     async def close_connections():
         logger.info("Closing connections...")
         if hasattr(app.state.digest_service, 'fetcher'):
@@ -283,7 +247,6 @@ async def lifespan(app: FastAPI):
     
     yield
     
-    # Graceful shutdown
     logger.info("Starting graceful shutdown...")
     SHUTDOWN_HANDLER.initiate_shutdown()
     if app.state.orchestration_scheduler:
@@ -301,7 +264,6 @@ async def lifespan(app: FastAPI):
         )
     await SHUTDOWN_HANDLER.wait_for_shutdown()
     
-    # Cancel background tasks
     cleanup_task.cancel()
     cache_cleanup_task.cancel()
     await asyncio.gather(
@@ -312,10 +274,9 @@ async def lifespan(app: FastAPI):
 
 
 async def cleanup_old_tasks(app):
-    """Background task to clean up old tasks."""
     while not SHUTDOWN_HANDLER.is_shutting_down():
         try:
-            await asyncio.sleep(3600)  # Run hourly
+            await asyncio.sleep(3600)
             
             if SHUTDOWN_HANDLER.is_shutting_down():
                 break
@@ -330,10 +291,9 @@ async def cleanup_old_tasks(app):
 
 
 async def cleanup_cache(app):
-    """Background task to clean up expired cache entries."""
     while not SHUTDOWN_HANDLER.is_shutting_down():
         try:
-            await asyncio.sleep(1800)  # Run every 30 minutes
+            await asyncio.sleep(1800)
             
             if SHUTDOWN_HANDLER.is_shutting_down():
                 break
@@ -347,7 +307,6 @@ async def cleanup_cache(app):
             logfire.error(f"Cache cleanup failed: {e}")
 
 
-# Create FastAPI app
 app = FastAPI(
     title="Paperboy API",
     description="AI-powered academic paper recommendation system with enhanced reliability",
@@ -355,7 +314,6 @@ app = FastAPI(
     lifespan=lifespan
 )
 
-# Add middleware
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -364,23 +322,18 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Add request tracking middleware for graceful shutdown
 @app.middleware("http")
 async def track_requests(request: Request, call_next):
-    """Track requests for graceful shutdown."""
     if SHUTDOWN_HANDLER:
         tracker = RequestTracker(SHUTDOWN_HANDLER)
         return await tracker(request, call_next)
     return await call_next(request)
 
 
-# Add request timeout middleware
 @app.middleware("http")
 async def timeout_middleware(request: Request, call_next):
-    """Add timeout to all requests."""
     try:
-        timeout_value = settings.request_timeout  # 5s buffer before Cloud Run's 300s
-        # Use asyncio.timeout for Python 3.11+
+        timeout_value = settings.request_timeout
         async with asyncio.timeout(timeout_value):
             return await call_next(request)
     except asyncio.TimeoutError:
@@ -393,12 +346,8 @@ async def timeout_middleware(request: Request, call_next):
 
 
 async def safe_background_task(task_id: str, *args, **kwargs):
-    """Wrapper for background tasks with timeout and error handling."""
     try:
-        # Dedicated digest timeout, independent of TASK_TIMEOUT (used by fetch
-        # tasks and prone to going stale in Fly secrets).
         task_timeout = settings.digest_task_timeout
-        # Use asyncio.timeout for Python 3.11+
         async with asyncio.timeout(task_timeout):
             await app.state.digest_service.generate_digest(task_id, *args, **kwargs)
     except asyncio.TimeoutError:
@@ -408,8 +357,6 @@ async def safe_background_task(task_id: str, *args, **kwargs):
             DigestStatus(status=TaskStatus.FAILED, message=message)
         )
         logger.error(f"Task {task_id} timed out after {task_timeout} seconds")
-        # generate_digest add_task args = (user_info, callback_url, ...); notify
-        # the caller (n8n) of the failure instead of leaving it waiting.
         callback_url = args[1] if len(args) > 1 else None
         if callback_url:
             try:
@@ -435,10 +382,8 @@ async def safe_background_task(task_id: str, *args, **kwargs):
 
 
 async def safe_fetch_task(task_id: str, source_date: str, callback_url: str = None):
-    """Wrapper for fetch tasks with timeout and error handling."""
     try:
         task_timeout = settings.task_timeout
-        # Use asyncio.timeout for Python 3.11+
         async with asyncio.timeout(task_timeout):
             await app.state.fetch_service.fetch_and_store_sources(source_date, task_id, callback_url)
     except asyncio.TimeoutError:
@@ -464,7 +409,6 @@ async def generate_digest(
     background_tasks: BackgroundTasks
 ) -> GenerateDigestResponse:
     """Generate a personalized newsletter digest with enhanced reliability."""
-    # Check if we're shutting down
     if SHUTDOWN_HANDLER and SHUTDOWN_HANDLER.is_shutting_down():
         raise HTTPException(status_code=503, detail="Service is shutting down")
     
@@ -481,7 +425,6 @@ async def generate_digest(
         "recent_focus": getattr(request.user_info, 'goals', None)
     }
     
-    # Determine digest type
     digest_type = "mixed"
     if request.digest_sources:
         if request.digest_sources.get("arxiv", True) and not request.digest_sources.get("news_api", False):
@@ -489,7 +432,6 @@ async def generate_digest(
         elif request.digest_sources.get("news_api", False) and not request.digest_sources.get("arxiv", True):
             digest_type = "news_only"
     
-    # Create task with user info and source info stored
     await app.state.state_manager.create_task_with_source_date(
         task_id,
         DigestStatus(status=TaskStatus.PENDING, message="Task created"),
@@ -499,7 +441,6 @@ async def generate_digest(
         callback_url=str(request.callback_url) if request.callback_url else None
     )
     
-    # Add task to background with request tracking
     if SHUTDOWN_HANDLER:
         async with SHUTDOWN_HANDLER.track_request(f"digest-{task_id}"):
             background_tasks.add_task(
@@ -533,8 +474,6 @@ async def generate_digest(
     )
 
 
-# Registered before /digest-status/{task_id}: FastAPI matches routes in order,
-# so the parameterised route would otherwise capture "health" and return 403.
 @app.get("/digest-status/health")
 async def health_check_alt():
     """Alternative health check endpoint."""
@@ -568,22 +507,18 @@ async def fetch_sources(
     background_tasks: BackgroundTasks
 ) -> FetchSourcesResponse:
     """Fetch and store daily sources for the specified date."""
-    # Check if we're shutting down
     if SHUTDOWN_HANDLER and SHUTDOWN_HANDLER.is_shutting_down():
         raise HTTPException(status_code=503, detail="Service is shutting down")
     
     task_id = str(uuid.uuid4())
     
-    # Create fetch task record
     await app.state.state_manager.create_fetch_task(
         task_id, 
         request.source_date, 
         str(request.callback_url) if request.callback_url else None
     )
     
-    # If callback_url is provided, process in background
     if request.callback_url:
-        # Add task to background with request tracking
         if SHUTDOWN_HANDLER:
             async with SHUTDOWN_HANDLER.track_request(f"fetch-{task_id}"):
                 background_tasks.add_task(
@@ -608,7 +543,6 @@ async def fetch_sources(
             status_url=f"/fetch-status/{task_id}"
         )
     else:
-        # Process synchronously and wait for completion
         try:
             result = await app.state.fetch_service.fetch_and_store_sources(
                 request.source_date, 
@@ -645,7 +579,6 @@ async def get_fetch_status(task_id: str) -> FetchStatusResponse:
 
 
 async def _run_manual_orchestration(source_date: date, retry_failed: bool) -> None:
-    """Run a manually requested batch and retain failures in durable state."""
     try:
         await app.state.orchestrator.run(
             source_date, retry_failed=retry_failed
@@ -702,7 +635,6 @@ async def get_orchestration_status(source_date: date) -> Dict[str, Any]:
 
 
 async def _send_welcome_email(email: str, idempotency_key: str) -> None:
-    """Deliver the welcome email in the background so the webhook returns fast."""
     sender = app.state.welcome_email_sender
     if sender is None:
         return
@@ -736,7 +668,6 @@ async def welcome_email_hook(
     record = payload.record
     email = record.email if record else None
     if not email:
-        # Nothing to deliver; acknowledge so the webhook does not retry.
         return {"status": "skipped", "reason": "no email in record"}
 
     recipient_key = record.user_id or record.id or email
@@ -755,18 +686,15 @@ async def preview_new_format(task_id: str, api_key: str = Depends(validate_api_k
         if not status or status.status != TaskStatus.COMPLETED:
             raise HTTPException(status_code=404, detail="Task not found or not completed")
 
-        # Try to get user info from task or use defaults
         user_info = {
             "name": "Test User",
             "title": "Researcher",
             "goals": "AI Research"
         }
 
-        # If we have a way to get user info from task, use it
         if hasattr(status, 'user_info') and status.user_info:
             user_info.update(status.user_info)
 
-        # Re-generate HTML
         if status.articles:
             html = app.state.digest_service._generate_html(
                 status.articles,
@@ -798,7 +726,6 @@ async def get_metrics(api_key: str = Depends(validate_api_key)):
         "circuit_breakers": await app.state.circuit_breakers.get_all_status() if app.state.circuit_breakers else {},
     }
     
-    # Add recent tasks if state manager supports it
     if hasattr(app.state.state_manager, 'get_recent_tasks'):
         try:
             metrics["recent_tasks"] = await app.state.state_manager.get_recent_tasks(5)
@@ -816,7 +743,6 @@ async def readiness_check():
     checks = {}
     overall_healthy = True
     
-    # Check Supabase connectivity
     try:
         response = app.state.supabase_client.table('digest_tasks').select("count").limit(1).execute()
         if response:
@@ -828,7 +754,6 @@ async def readiness_check():
         checks["supabase"] = f"unhealthy: {str(e)}"
         overall_healthy = False
     
-    # Check the backend-only orchestration schema when the feature is enabled.
     if app.state.orchestration_client:
         try:
             for table_name in (
@@ -845,10 +770,8 @@ async def readiness_check():
     else:
         checks["orchestration"] = "disabled"
 
-    # Check circuit breakers if available
     if hasattr(app.state, 'circuit_breakers') and app.state.circuit_breakers:
         try:
-            # Simple check that circuit breakers exist and are accessible
             checks["circuit_breakers"] = "healthy"
         except Exception as e:
             checks["circuit_breakers"] = f"error: {str(e)}"

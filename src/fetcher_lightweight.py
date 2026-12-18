@@ -1,9 +1,3 @@
-"""
-ArXiv CS submissions fetcher module - Lightweight version.
-Fetches and processes the latest Computer Science articles from arXiv's daily catchup page.
-Uses httpx and BeautifulSoup instead of Playwright for minimal resource usage.
-"""
-
 import os
 import json
 import logging
@@ -19,16 +13,6 @@ from .http_utils import create_http_client
 logger = logging.getLogger(__name__)
 
 async def fetch_arxiv_cs_submissions(target_date: str, client: Optional[httpx.AsyncClient] = None) -> List[Dict[str, Any]]:
-    """
-    Fetch Computer Science submissions from arXiv for a specific date.
-    
-    Args:
-        target_date: Date string in YYYY-MM-DD format
-        client: Optional httpx.AsyncClient instance to use. If None, a new one will be created.
-    
-    Returns:
-        List of dictionaries containing article information
-    """
     try:
         try:
             datetime.strptime(target_date, "%Y-%m-%d")
@@ -50,7 +34,6 @@ async def fetch_arxiv_cs_submissions(target_date: str, client: Optional[httpx.As
         return []
 
 async def _fetch_and_parse(client: httpx.AsyncClient, url: str) -> List[Dict[str, Any]]:
-    """Helper function to fetch and parse arXiv page."""
     try:
         max_retries = 3
         for attempt in range(max_retries):
@@ -91,7 +74,6 @@ async def _fetch_and_parse(client: httpx.AsyncClient, url: str) -> List[Dict[str
         return []
 
 def _parse_article(dt_element, dd_element) -> Optional[Dict[str, Any]]:
-    """Parse a single article from dt and dd elements."""
     try:
         article = {}
         
@@ -164,18 +146,14 @@ def _parse_article(dt_element, dd_element) -> Optional[Dict[str, Any]]:
         logger.error(f"Error parsing article: {e}", exc_info=True)
         return None
 
-# Maintain compatibility with original fetcher
 fetch_arxiv_page = fetch_arxiv_cs_submissions
 
 class ArxivFetcher:
-    """Arxiv fetcher with connection pooling and improved performance."""
-
     def __init__(self):
         self.client = create_http_client()
         self.semaphore = asyncio.Semaphore(5)
     
     async def fetch_arxiv_papers(self, category: str, max_results: int = 20) -> List[Dict[str, Any]]:
-        """Fetch papers from arXiv API for a specific category."""
         try:
             api_url = f"http://export.arxiv.org/api/query?search_query=cat:{category}&start=0&max_results={max_results}&sortBy=lastUpdatedDate&sortOrder=descending"
             
@@ -200,7 +178,6 @@ class ArxivFetcher:
             return []
     
     def _parse_api_entry(self, entry) -> Optional[Dict[str, Any]]:
-        """Parse a single entry from arXiv API response."""
         try:
             article = {}
             
@@ -250,7 +227,6 @@ class ArxivFetcher:
             return None
     
     async def fetch_article_content(self, url: str) -> str:
-        """Fetch and extract article content with timeout."""
         try:
             async with self.semaphore:
                 response = await self.client.get(url, timeout=10.0)
@@ -287,5 +263,4 @@ class ArxivFetcher:
             return ""
     
     async def close(self):
-        """Clean up client connections."""
         await self.client.aclose()

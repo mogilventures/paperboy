@@ -1,5 +1,3 @@
-"""Resend adapter for idempotent digest email delivery."""
-
 from __future__ import annotations
 
 import asyncio
@@ -13,8 +11,6 @@ from .welcome_email import WELCOME_SUBJECT, render_welcome_email
 
 
 class ResendEmailSender:
-    """Send digest HTML through Resend without duplicating retry attempts."""
-
     def __init__(
         self,
         *,
@@ -70,12 +66,6 @@ class ResendEmailSender:
         idempotency_key: str,
         name: str | None = None,
     ) -> str:
-        """Send the signup welcome email (formerly handled by Pipedream).
-
-        ``idempotency_key`` should be stable per recipient (e.g.
-        ``welcome:{user_id}``) so a webhook retry or a duplicate profile insert
-        does not send the email twice within Resend's idempotency window.
-        """
         if not to:
             raise ValueError("A recipient email is required")
 
@@ -91,7 +81,6 @@ class ResendEmailSender:
         )
 
     async def _deliver(self, *, payload: dict, idempotency_key: str) -> str:
-        """POST an email to Resend with retries and a stable idempotency key."""
         headers = {
             "Authorization": f"Bearer {self._api_key}",
             "Idempotency-Key": idempotency_key,

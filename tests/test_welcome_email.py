@@ -1,5 +1,3 @@
-"""Tests for the signup welcome email (migrated off Pipedream to Fly + Resend)."""
-
 import asyncio
 import json
 

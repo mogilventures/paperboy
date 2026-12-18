@@ -1,4 +1,3 @@
-{# Base email layout for Paperboy (email-safe). #}
 <!doctype html>
 <html>
   <head>
@@ -58,16 +57,13 @@
     </style>
   </head>
   <body style="margin:0; padding:0; background-color: {{ theme.colors.background }};">
-    {# Preheader: visible in inbox preview, hidden in body #}
     <div style="display:none; font-size:1px; line-height:1px; max-height:0px; max-width:0px; opacity:0; overflow:hidden; mso-hide:all;">
       {% block preheader %}Your personalized Paperboy digest.{% endblock %}
     </div>
 
-    <!-- Full-width background wrapper -->
     <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" class="container email-bg" style="background-color: {{ theme.colors.background }};">
       <tr>
         <td align="center" style="padding: {{ theme.spacing['20'] }} 0;">
-          <!-- 600px container -->
           <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="{{ theme.layout.container_width }}" class="email-container email-surface" style="width: {{ theme.layout.container_width }}; max-width: {{ theme.layout.container_width }}; background-color: {{ theme.colors.surface }};">
             <tr>
               <td class="px-gutter email-text" style="padding: {{ theme.spacing['20'] }} {{ theme.layout.gutter }}; font-family: {{ theme.type.font_body }}; color: {{ theme.colors.text }};">

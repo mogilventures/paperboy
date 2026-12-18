@@ -1,5 +1,3 @@
-"""Behavioral tests for backend-hosted daily digest orchestration."""
-
 import asyncio
 from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone

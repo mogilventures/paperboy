@@ -1,5 +1,3 @@
-"""Digest rendering contract for the Paperboy feedback CTA."""
-
 from src.config import settings
 from src.email_renderer import render_digest_html
 from src.models import DigestEmailData, DigestStats

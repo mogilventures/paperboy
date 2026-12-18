@@ -1,8 +1,3 @@
-"""
-Shared HTTP client utilities for Paperboy.
-
-Provides pre-configured httpx AsyncClient instances optimized for Cloud Run.
-"""
 from datetime import datetime, timezone
 from typing import Any
 import httpx
@@ -10,15 +5,6 @@ import logfire
 
 
 def create_http_client(read_timeout: float = 25.0) -> httpx.AsyncClient:
-    """
-    Create a pre-configured async HTTP client optimized for Cloud Run.
-
-    Args:
-        read_timeout: Read timeout in seconds. Default 25.0 allows time for large responses.
-
-    Returns:
-        Configured httpx.AsyncClient instance.
-    """
     return httpx.AsyncClient(
         timeout=httpx.Timeout(
             connect=5.0,
@@ -41,15 +27,6 @@ async def send_webhook_callback(
     status: str,
     result: Any
 ) -> None:
-    """
-    Send a callback notification to a webhook URL.
-
-    Args:
-        callback_url: The URL to send the callback to.
-        task_id: The task identifier.
-        status: The task status ("completed" or "failed").
-        result: The result data (used as result on success, error message on failure).
-    """
     payload = {
         "task_id": task_id,
         "status": status,

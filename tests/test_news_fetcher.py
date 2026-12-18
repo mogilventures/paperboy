@@ -1,5 +1,3 @@
-"""Behavioral tests for NewsAPI requests."""
-
 import asyncio
 
 import httpx

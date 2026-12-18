@@ -1,5 +1,3 @@
-"""Contract tests for Resend digest delivery."""
-
 import asyncio
 import json
 from datetime import date

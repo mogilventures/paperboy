@@ -1,8 +1,3 @@
-"""Tests for the optional Sentry instrumentation.
-
-A fake ``sentry_sdk`` module is injected so we exercise our wiring (PII flags,
-before_send, tag scoping) without installing or contacting Sentry.
-"""
 import sys
 from types import SimpleNamespace
 

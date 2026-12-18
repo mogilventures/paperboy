@@ -1,11 +1,4 @@
 #!/usr/bin/env python3
-# test_script.py
-
-"""
-Integration script (not a pytest test).
-
-This file is kept for manual runs, but should not be collected by pytest.
-"""
 
 import pytest
 
@@ -21,25 +14,19 @@ from src.state import AgentState
 from src.agent import ArticleRankAgent
 
 async def main():
-    """Test the article ranking agent with sample data"""
-    # Load environment variables
     load_dotenv()
     
-    # Initialize settings and state
     settings = AgentSettings()
     state = AgentState()
     
-    # Initialize agent
     agent = ArticleRankAgent(settings, state)
     
-    # Sample user info
     user_info = {
         "name": "Dr. Jane Smith",
         "title": "Computer Science Professor",
         "goals": "I'm researching new approaches to natural language processing and looking for papers on transformer architectures and their applications."
     }
     
-    # Sample articles with mock content
     articles = [
         {
             "title": "Advanced Transformer Architectures for NLP",

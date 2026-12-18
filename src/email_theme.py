@@ -1,28 +1,13 @@
-"""
-Email theme tokens for Paperboy.
-
-Purpose:
-- Provide a single source of truth for brand styling in email templates.
-- Use email-safe values (hex colors, px sizing, font stacks).
-
-These tokens are derived from the frontend theme (Tailwind + CSS variables) in:
-- paperboy-newsstand-daily/tailwind.config.ts
-- paperboy-newsstand-daily/src/index.css
-"""
-
 from __future__ import annotations
 
 THEME = {
     "colors": {
-        # Paper / background (from tailwind.config.ts: paper.*)
         "paper_bg": "#F5F2E8",
         "paper_aged": "#E8E1D1",
         "paper_dark": "#D3CAB4",
-        # Newsprint / ink (from tailwind.config.ts: newsprint.*)
         "newsprint": "#1A1F2C",
         "newsprint_light": "#333333",
         "newsprint_red": "#ea384c",
-        # Semantic
         "background": "#F5F2E8",
         "surface": "#FFFFFF",
         "text": "#1A1F2C",
@@ -34,7 +19,6 @@ THEME = {
         "callout_bg": "#F8F6F0",
         "callout_border": "#D3CAB4",
     },
-    # Dark mode colors (applied via CSS @media prefers-color-scheme: dark)
     "colors_dark": {
         "background": "#121212",
         "surface": "#1a1a1a",
@@ -45,10 +29,9 @@ THEME = {
         "divider": "#2b2b2b",
         "link": "#f2f2f2",
         "callout_bg": "#252525",
-        "accent": "#ff5c6a",  # Brighter red for dark mode contrast
+        "accent": "#ff5c6a",
     },
     "type": {
-        # Email-safe font stacks (webfonts may be ignored by many clients)
         "font_body": "Georgia, 'Times New Roman', serif",
         "font_heading": "'Playfair Display', Georgia, 'Times New Roman', serif",
         "font_mono": "'Courier New', Courier, monospace",
@@ -82,12 +65,10 @@ THEME = {
         "40": "40px",
     },
     "radii": {
-        # Frontend radius is 0.125rem (~2px). Emails benefit from small radii only.
         "sm": "2px",
         "md": "4px",
     },
     "layout": {
-        # Common email container width for consistent client rendering
         "container_width": "600px",
         "gutter": "20px",
     },

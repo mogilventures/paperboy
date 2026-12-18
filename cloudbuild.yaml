@@ -1,5 +1,4 @@
 steps:
-  # Build the Docker image using Artifact Registry
   - name: "gcr.io/cloud-builders/docker"
     args:
       - "build"
@@ -7,7 +6,6 @@ steps:
       - "us-central1-docker.pkg.dev/${PROJECT_ID}/cloud-run-source-deploy/paperboy:latest"
       - "."
 
-  # Push the Docker image to Artifact Registry
   - name: "gcr.io/cloud-builders/docker"
     args:
       [
@@ -16,7 +14,6 @@ steps:
         "us-central1-docker.pkg.dev/${PROJECT_ID}/cloud-run-source-deploy/paperboy",
       ]
 
-  # Deploy to Cloud Run with optimized settings for performance
   - name: "gcr.io/google.com/cloudsdktool/cloud-sdk"
     entrypoint: gcloud
     args:
@@ -38,10 +35,8 @@ steps:
       - "--set-env-vars=USE_LIGHTWEIGHT=true,SHUTDOWN_TIMEOUT=30,CACHE_TTL=3600,ANALYSIS_CONTENT_MAX_CHARS=8000,RANKING_INPUT_MAX_ARTICLES=20,TASK_TIMEOUT=295,HTTP_TIMEOUT=30,REQUEST_TIMEOUT=295,USE_SUPABASE=true"
       - "--set-secrets=OPENAI_API_KEY=OPENAI_API_KEY:latest,API_KEY=API_KEY:latest,LOGFIRE_TOKEN=LOGFIRE_TOKEN:latest,OPENAI_MODEL=OPENAI_MODEL:latest,TOP_N_ARTICLES=TOP_N_ARTICLES:latest,NEWSAPI_KEY=NEWSAPI_KEY:latest,TAVILY_API_KEY=TAVILY_API_KEY:latest,SUPABASE_URL=SUPABASE_URL:latest,SUPABASE_KEY=SUPABASE_KEY:latest"
 
-# Optional: Configure timeout for the build
 timeout: "1200s"
 
-# Optional: Specify machine type for faster builds
 options:
   machineType: "N1_HIGHCPU_8"
   logging: CLOUD_LOGGING_ONLY

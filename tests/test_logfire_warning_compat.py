@@ -1,9 +1,3 @@
-"""Regression tests for Logfire warning API compatibility.
-
-Production Logfire exposes ``warn`` but not ``warning``. A prior use of
-``logfire.warning`` in the Python email-template path caused template rendering
-to raise and fall back to LLM-generated HTML.
-"""
 import ast
 import asyncio
 from pathlib import Path
@@ -30,7 +24,6 @@ def client(monkeypatch):
 
 
 def test_no_logfire_warning_calls_in_src():
-    """Guard against the production AttributeError: logfire.warning missing."""
     src_dir = Path(__file__).resolve().parents[1] / "src"
     offenders = []
     for path in src_dir.rglob("*.py"):
@@ -48,8 +41,6 @@ def test_no_logfire_warning_calls_in_src():
 
 
 def test_create_digest_data_highlight_fallback_does_not_break_template_path(client, monkeypatch):
-    """Invalid highlight JSON should fall back deterministically, not raise."""
-
     async def invalid_json(*args, **kwargs):
         return "not json"
 

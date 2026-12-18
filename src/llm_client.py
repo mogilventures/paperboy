@@ -14,12 +14,6 @@ from . import observability
 
 
 def summarize_exception(exc: BaseException) -> str:
-    """Return an actionable one-line summary, unwrapping tenacity RetryError.
-
-    tenacity stringifies a failed retry as ``RetryError[<Future ... raised
-    AttributeError>]`` which hides the real cause. Pull the last attempt's
-    exception out so callback errors and logs name what actually went wrong.
-    """
     if isinstance(exc, RetryError):
         last = getattr(exc, "last_attempt", None)
         inner = last.exception() if last is not None else None
@@ -30,18 +24,6 @@ def summarize_exception(exc: BaseException) -> str:
 
 
 def cap_ranking_input(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """Cap the candidate list before it is serialized into a ranking prompt.
-
-    The source-separated paths (rank_papers_only / rank_news_only) used to send
-    the full daily corpus (646 papers on 2026-06-27) to the LLM, blowing past
-    the model context window (141k > 131k tokens -> Fireworks 400). Enforcing the
-    same RANKING_INPUT_MAX_ARTICLES cap that the mixed path already uses keeps
-    every caller safe.
-
-    This is a deterministic article-count cap, not a token estimator. Papers and
-    news are bounded and roughly uniform in size, so count is a good enough proxy
-    for budget; switch to a char/token estimate here if item sizes ever vary wildly.
-    """
     max_articles = settings.ranking_input_max_articles
     if len(items) > max_articles:
         logfire.info(
@@ -50,7 +32,6 @@ def cap_ranking_input(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         return items[:max_articles]
     return items
 
-# Structured output schemas for ranking
 class ArticleRanking(BaseModel):
     """Schema for complete ranked article in structured output - matches RankedArticle structure."""
     title: str = Field(description="Paper or article title")
@@ -60,11 +41,9 @@ class ArticleRanking(BaseModel):
     relevance_score: int = Field(ge=0, le=100, description="Relevance score 0-100")
     score_reason: str = Field(description="Brief explanation of relevance")
     
-    # Optional URLs
     html_url: Optional[str] = Field(default=None, description="HTML URL if available")
     pdf_url: Optional[str] = Field(default=None, description="PDF URL if available")
     
-    # Content type and news-specific fields
     type: str = Field(default="paper", description="Content type: 'paper' or 'news'")
     source: Optional[str] = Field(default=None, description="News source name")
     published_at: Optional[str] = Field(default=None, description="Publication timestamp")
@@ -74,7 +53,6 @@ class ArticleRanking(BaseModel):
     extraction_success: Optional[bool] = Field(default=None, description="Whether content extraction succeeded")
     relevance_score_normalized: Optional[float] = Field(default=None, description="Normalized relevance score")
     
-    # Preserve any additional metadata fields
     url: Optional[str] = Field(default=None, description="Alternative URL field for news articles")
 
 class RankingResponse(BaseModel):
@@ -82,15 +60,7 @@ class RankingResponse(BaseModel):
     articles: List[ArticleRanking] = Field(min_items=1, max_items=20, description="List of ranked articles")
 
 class LLMClient:
-    """Simple LLM client with retry logic and structured outputs."""
-
     def __init__(self):
-        """Build an OpenAI-compatible client for the configured provider.
-
-        Both OpenAI and Fireworks are reached through ``AsyncOpenAI``; only the
-        api_key, base_url, model, and default API surface differ. OpenAI remains
-        the default and its behavior is unchanged.
-        """
         provider = (settings.llm_provider or "openai").lower()
         self.provider = provider
 
@@ -120,7 +90,6 @@ class LLMClient:
                 f"Unsupported LLM_PROVIDER '{provider}'. Use 'openai' or 'fireworks'."
             )
 
-        # Resolve API surface: explicit override wins, else provider default.
         api_mode = (settings.llm_api_mode or default_api_mode).lower()
         if api_mode not in ("responses", "chat_completions"):
             raise ValueError(
@@ -133,7 +102,6 @@ class LLMClient:
             client_kwargs["base_url"] = base_url
         self.client = AsyncOpenAI(**client_kwargs)
 
-        # Log provider/model/mode but NEVER the API key.
         logfire.info(
             "LLMClient initialized",
             extra={
@@ -145,7 +113,6 @@ class LLMClient:
 
     @staticmethod
     def _strip_code_fences(content: str) -> str:
-        """Remove leading/trailing markdown code fences from a model response."""
         if not content:
             return content
         content = content.strip()
@@ -166,13 +133,6 @@ class LLMClient:
         temperature: float,
         max_tokens: int = 8000,
     ) -> str:
-        """Issue a single completion via the configured API surface and return raw text.
-
-        - ``responses`` (OpenAI default): combine prompts into one input and read
-          ``output_text``.
-        - ``chat_completions`` (Fireworks default / OpenAI-compatible): send
-          system + user messages and read ``choices[0].message.content``.
-        """
         if self.api_mode == "chat_completions":
             response = await self.client.chat.completions.create(
                 model=self.model,
@@ -181,12 +141,10 @@ class LLMClient:
                     {"role": "user", "content": user_prompt},
                 ],
                 temperature=temperature,
-                # reasoning models (gpt-oss) spend budget on CoT; unbounded -> empty content
                 max_tokens=max_tokens,
             )
             return self._extract_chat_content(response)
 
-        # Default: Responses API. Combine system and user prompts.
         input_content = f"{system_prompt}\n\n{user_prompt}"
         response = await self.client.responses.create(
             model=self.model,
@@ -199,14 +157,6 @@ class LLMClient:
         return output_text
 
     def _extract_chat_content(self, response: Any) -> str:
-        """Pull the text out of a chat-completions response defensively.
-
-        OpenAI-compatible providers vary: some omit ``choices``/``message``,
-        some return ``content=None`` (e.g. reasoning models that only fill a
-        reasoning field), and some return ``content`` as a list of parts. Each
-        case becomes a clear ValueError or a normalized string instead of the
-        opaque AttributeError that tenacity then buries inside a RetryError.
-        """
         choices = getattr(response, "choices", None)
         if not choices:
             raise ValueError(f"{self.provider} chat response had no choices")
@@ -217,9 +167,6 @@ class LLMClient:
 
         content = getattr(message, "content", None)
         if content is None or (isinstance(content, str) and not content.strip()):
-            # Reasoning models (e.g. Fireworks gpt-oss) may leave content empty and
-            # put the answer in reasoning_content. ponytail: best-effort fallback;
-            # if it isn't valid JSON, the caller's manual-parse path handles it.
             reasoning = getattr(message, "reasoning_content", None)
             if reasoning and str(reasoning).strip():
                 return str(reasoning)
@@ -228,7 +175,6 @@ class LLMClient:
         if isinstance(content, str):
             return content
 
-        # Some providers return content as a list of parts (str or {type,text}).
         if isinstance(content, list):
             parts: List[str] = []
             for part in content:
@@ -264,16 +210,13 @@ class LLMClient:
         temperature: float = 0.7,
         max_tokens: int = 4000
     ) -> str:
-        """Make LLM call with retry logic and performance monitoring."""
         start_time = time.time()
         try:
             content = await self._raw_completion(system_prompt, user_prompt, temperature, max_tokens=max_tokens)
 
-            # Extract content (simplified)
             if not content:
                 raise ValueError(f"Empty response from {self.provider}")
 
-            # Remove markdown code blocks if present
             if content.startswith("```json"):
                 content = content[7:]
             elif content.startswith("```html"):
@@ -297,10 +240,6 @@ class LLMClient:
                 "temperature": temperature
             })
 
-    # TODO: a context-length 400 (prompt too long) is not retryable — retrying it
-    # 3x just wastes time and quota. cap_ranking_input() now prevents oversized
-    # prompts upstream, so this is rare; add a retry_if_exception predicate that
-    # skips non-retryable BadRequest errors if it ever recurs.
     @retry(
         stop=stop_after_attempt(3),
         wait=wait_exponential(multiplier=1, min=2, max=10)
@@ -313,19 +252,14 @@ class LLMClient:
         temperature: float = 0.3,
         fallback_to_manual: bool = True
     ) -> Union[BaseModel, List[Dict[str, Any]]]:
-        """Make structured LLM call with Pydantic validation and fallback to manual parsing."""
         start_time = time.time()
         
         try:
-            # Prompt for JSON matching the schema. Works across both API surfaces;
-            # the schema instruction lives in the system prompt so chat_completions
-            # keeps a clean user message.
             structured_system_prompt = (
                 f"{system_prompt}\n\nYou must respond with valid JSON matching "
                 f"this schema: {response_model.model_json_schema()}"
             )
 
-            # Get response text and parse JSON
             json_text = await self._raw_completion(
                 structured_system_prompt, user_prompt, temperature, max_tokens=8000
             )
@@ -333,9 +267,7 @@ class LLMClient:
                 raise ValueError(f"Empty response from {self.provider}")
                 
             try:
-                # Strip markdown code fences (common with chat_completions models)
                 json_text = self._strip_code_fences(json_text)
-                # Parse JSON and validate with Pydantic model
                 json_data = json.loads(json_text)
                 parsed_content = response_model(**json_data)
                 logfire.info(f"Successfully received structured output: {type(parsed_content)}")
@@ -351,13 +283,10 @@ class LLMClient:
             if fallback_to_manual:
                 logfire.info("Falling back to manual JSON parsing")
                 try:
-                    # Fallback to manual parsing
                     text_response = await self._call_llm(system_prompt, user_prompt, temperature)
                     
-                    # Attempt to parse as JSON and convert to expected format
                     data = json.loads(text_response)
                     
-                    # Handle different response formats for fallback
                     if isinstance(data, dict) and 'articles' in data:
                         return data['articles']
                     elif isinstance(data, list):
@@ -386,7 +315,6 @@ class LLMClient:
         user_info: Dict[str, Any],
         top_n: int
     ) -> List[RankedArticle]:
-        """Rank articles based on user profile using structured outputs with complete article data."""
         primary_goals = user_info.get('goals', 'AI Research')
         user_title = user_info.get('title', 'Researcher')
 
@@ -435,10 +363,7 @@ Articles:
         user_info: Dict[str, Any],
         top_n: int
     ) -> List[RankedArticle]:
-        """Rank research papers separately based on user profile."""
-        # Cap candidates before serialization so the prompt stays within context.
         papers = cap_ranking_input(papers)
-        # Normalize author field to authors list before processing (safety check)
         for paper in papers:
             if 'author' in paper and 'authors' not in paper:
                 paper['authors'] = [paper['author']] if paper['author'] else []
@@ -482,7 +407,6 @@ Primary Goals: {primary_goals}
 Papers:
 {json.dumps(papers, indent=2)}"""
 
-        # Add delay before API call
         await asyncio.sleep(settings.ranking_delay)
         
         return await self._process_ranking_response(
@@ -495,10 +419,7 @@ Papers:
         user_info: Dict[str, Any],
         top_n: int
     ) -> List[RankedArticle]:
-        """Rank news articles separately based on user profile."""
-        # Cap candidates before serialization so the prompt stays within context.
         news_articles = cap_ranking_input(news_articles)
-        # Normalize author field to authors list before processing
         for article in news_articles:
             if 'author' in article and 'authors' not in article:
                 article['authors'] = [article['author']] if article['author'] else []
@@ -544,7 +465,6 @@ Goals: {primary_goals}
 News Articles:
 {json.dumps(news_articles, indent=2)}"""
 
-        # Add delay before API call
         await asyncio.sleep(settings.ranking_delay)
         
         return await self._process_ranking_response(
@@ -559,16 +479,6 @@ News Articles:
         content_type: Optional[str] = None,
         infer_type: bool = False
     ) -> List[RankedArticle]:
-        """
-        Process ranking response and convert to RankedArticle objects.
-
-        Args:
-            system_prompt: The system prompt for the LLM.
-            user_prompt: The user prompt for the LLM.
-            top_n: Maximum number of articles to return.
-            content_type: Fixed content type to set ("paper" or "news"). If None, uses original.
-            infer_type: If True and type is missing, infer from subject field.
-        """
         try:
             response = await self._call_llm_structured(
                 system_prompt,
@@ -608,9 +518,6 @@ News Articles:
             return ranked_articles
 
         except Exception as e:
-            # Unwrap tenacity RetryError so the message names the real cause
-            # (e.g. the AttributeError from a malformed provider response)
-            # instead of the opaque "RetryError[<Future ... raised ...>]".
             summary = summarize_exception(e)
             logfire.error(f"Ranking failed: {summary}")
             observability.capture_exception(
@@ -624,25 +531,19 @@ News Articles:
         content_type: Optional[str],
         infer_type: bool
     ) -> None:
-        """Normalize field names and set content type for ranking results."""
-        # Map alternative field names
         if 'score' in article_data and 'relevance_score' not in article_data:
             article_data['relevance_score'] = article_data.pop('score')
         if 'reasoning' in article_data and 'score_reason' not in article_data:
             article_data['score_reason'] = article_data.pop('reasoning')
 
-        # News items often carry 'url' instead of 'abstract_url'; without this map
-        # every news article fails RankedArticle validation -> all-sources failure.
         if not article_data.get('abstract_url') and article_data.get('url'):
             article_data['abstract_url'] = article_data['url']
 
-        # Set or infer content type
         if content_type:
             article_data['type'] = content_type
         elif infer_type and ('type' not in article_data or not article_data['type']):
             article_data['type'] = 'news' if article_data.get('subject') == 'news' else 'paper'
 
-        # News responses frequently omit 'subject' (a required field); default it.
         if not article_data.get('subject') and article_data.get('type') == 'news':
             article_data['subject'] = 'news'
 
@@ -653,13 +554,10 @@ News Articles:
         top_n: int,
         weight_recency: bool = True
     ) -> List[RankedArticle]:
-        """Rank mixed content (papers and news) with type-aware scoring using structured outputs with complete content data."""
-        # Extract and structure user interests more comprehensively
         primary_goals = user_info.get('goals', 'AI Research')
         news_interest = user_info.get('news_interest', '')
         user_title = user_info.get('title', 'Researcher')
         
-        # Build more comprehensive interest context
         interest_context = f"Primary research/learning goals: {primary_goals}"
         if news_interest:
             interest_context += f"\nSpecific news interest: {news_interest}"
@@ -727,7 +625,6 @@ Content items:
                 system_prompt, user_prompt, top_n, infer_type=True
             )
         except ValueError:
-            # Fallback to regular ranking on failure
             logfire.info("Falling back to regular article ranking for mixed content")
             return await self.rank_articles(content, user_info, top_n)
 
@@ -737,7 +634,6 @@ Content items:
         article_metadata: Dict[str, Any],
         user_info: Dict[str, Any]
     ) -> ArticleAnalysis:
-        """Analyze a single article with simplified language."""
         system_prompt = """Analyze the following article for the user based on their profile.
 
 Your response MUST use simple, conversational language. Avoid academic jargon. Write as if explaining to a colleague over coffee.
@@ -847,7 +743,6 @@ Article Content (first 8000 chars):
         paper: Dict[str, Any],
         user_info: Dict[str, Any]
     ) -> Dict[str, Any]:
-        """Generate a summary for a single research paper."""
         system_prompt = """You are an expert at summarizing research papers for busy professionals.
 Create a concise, practical summary that focuses on what matters to the user.
 
@@ -886,14 +781,12 @@ Relevance Reason: {paper.get('score_reason', '')}
 Abstract:
 {abstract}"""
 
-        # Add delay
         await asyncio.sleep(settings.summary_delay)
         
         try:
             response = await self._call_llm(system_prompt, user_prompt, temperature=0.3, max_tokens=1000)
             summary_data = json.loads(response)
             
-            # Ensure required fields
             summary_data['type'] = 'paper'
             summary_data['relevance_score'] = paper.get('relevance_score', 0)
             summary_data['abstract_url'] = paper.get('abstract_url', paper.get('url', ''))
@@ -902,7 +795,6 @@ Abstract:
             return summary_data
         except Exception as e:
             logfire.error(f"Failed to summarize paper: {str(e)}")
-            # Return basic info on failure
             return {
                 'title': paper.get('title', 'Unknown'),
                 'authors': paper.get('authors', []),
@@ -921,7 +813,6 @@ Abstract:
         full_content: str,
         user_info: Dict[str, Any]
     ) -> Dict[str, Any]:
-        """Generate a summary for a single news article."""
         system_prompt = """You are an expert at summarizing tech news for busy professionals.
 Create a concise, practical summary that focuses on what matters to the user.
 
@@ -944,7 +835,6 @@ Guidelines:
 - Highlight industry impact
 - Make it scannable and actionable"""
 
-        # Use full content if available, otherwise fallback
         content = full_content[:3000] if full_content else article.get('content_preview', article.get('description', ''))[:1000]
         
         user_prompt = f"""User Profile:
@@ -962,14 +852,12 @@ Relevance Reason: {article.get('score_reason', '')}
 Content:
 {content}"""
 
-        # Add delay
         await asyncio.sleep(settings.summary_delay)
         
         try:
             response = await self._call_llm(system_prompt, user_prompt, temperature=0.3, max_tokens=1000)
             summary_data = json.loads(response)
             
-            # Ensure required fields
             summary_data['type'] = 'news'
             summary_data['relevance_score'] = article.get('relevance_score', 0)
             summary_data['url'] = article.get('url', '')
@@ -978,7 +866,6 @@ Content:
             return summary_data
         except Exception as e:
             logfire.error(f"Failed to summarize news article: {str(e)}")
-            # Return basic info on failure
             return {
                 'title': article.get('title', 'Unknown'),
                 'source': article.get('source', {}).get('name', 'Unknown'),
@@ -992,14 +879,11 @@ Content:
             }
 
     def _clean_html_response(self, response: str) -> str:
-        """Clean and validate HTML response from LLM."""
         if not response or not response.strip():
             return ""
 
-        # Remove any markdown code block artifacts
         response = response.strip()
 
-        # Remove markdown code blocks if present
         if response.startswith('```html'):
             response = response[7:].strip()
         elif response.startswith('```'):
@@ -1008,7 +892,6 @@ Content:
         if response.endswith('```'):
             response = response[:-3].strip()
 
-        # Check if HTML is properly wrapped
         if response.lower().startswith('<html'):
             return response
         elif response.lower().startswith('<!doctype'):
@@ -1017,24 +900,18 @@ Content:
             return f"<html>\n{response}\n</html>"
 
     def _fix_date_in_html(self, html: str, correct_date: str) -> str:
-        """Fix any incorrect dates in the HTML with the correct current date."""
         import re
         
         if not html:
             return html
             
-        # Pattern to match dates in the format: "Day, Month DD, YYYY"
-        # This will match dates like "Saturday, June 10, 2023" or "Thursday, June 12, 2025"
         date_pattern = r'<div class="date">([^<]+)</div>'
         
-        # Replace the date in the date div
         html = re.sub(date_pattern, f'<div class="date">{correct_date}</div>', html)
         
-        # Also fix the title if needed
         title_pattern = r'<title>Your Research Digest - ([^<]+)</title>'
         html = re.sub(title_pattern, f'<title>Your Research Digest - {correct_date}</title>', html)
         
-        # Log if we had to fix the date
         if correct_date not in html:
             logfire.warn(f"LLM generated incorrect date, fixed to: {correct_date}")
         
@@ -1045,8 +922,6 @@ Content:
         summaries: List[Dict[str, Any]],
         user_info: Dict[str, Any]
     ) -> str:
-        """Create final HTML digest from individual summaries."""
-        # Generate the current date in the required format
         current_date = datetime.now().strftime('%A, %B %d, %Y')
 
         system_prompt = f"""IMPORTANT: Today's date is {current_date}. You MUST use this exact date in the digest.
@@ -1280,17 +1155,13 @@ CRITICAL REQUIREMENT: You MUST include BOTH research papers AND news articles in
 - Do NOT separate papers and news into different sections - integrate them by relevance score
 - If you receive 5 papers and 5 news articles, the digest MUST contain all 10 items"""
 
-        # Separate papers and news
         papers = [s for s in summaries if s.get('type') == 'paper']
         news = [s for s in summaries if s.get('type') == 'news']
 
-        # Sort by relevance
         papers.sort(key=lambda x: x.get('relevance_score', 0), reverse=True)
         news.sort(key=lambda x: x.get('relevance_score', 0), reverse=True)
         
-        # Convert summaries to JSON-serializable format
         def make_serializable(item):
-            """Convert any non-serializable objects to strings."""
             if isinstance(item, dict):
                 return {k: str(v) if hasattr(v, '__str__') and not isinstance(v, (str, int, float, bool, type(None))) else v 
                        for k, v in item.items()}
@@ -1322,10 +1193,8 @@ Create a cohesive HTML digest that tells a story about what's important for this
                 max_tokens=6000
             )
 
-            # Clean and validate HTML response
             cleaned_html = self._clean_html_response(response)
 
-            # Post-process to ensure correct date
             cleaned_html = self._fix_date_in_html(cleaned_html, current_date)
 
             if not cleaned_html:
@@ -1338,7 +1207,6 @@ Create a cohesive HTML digest that tells a story about what's important for this
             return self._create_fallback_html(summaries, user_info)
 
     def _create_fallback_html(self, summaries: List[Dict[str, Any]], user_info: Dict[str, Any]) -> str:
-        """Create a basic HTML digest as fallback."""
         papers = [s for s in summaries if s.get('type') == 'paper']
         news = [s for s in summaries if s.get('type') == 'news']
         
@@ -1388,33 +1256,20 @@ Create a cohesive HTML digest that tells a story about what's important for this
         html += "\n</body>\n</html>"
         return html
 
-    # =====================================================
-    # Step 1: Python Email Templates - New Methods
-    # =====================================================
-
     async def _generate_highlights(
         self,
         summaries: List[Dict[str, Any]],
         user_info: Dict[str, Any],
         max_highlights: int = 5
     ) -> List[Dict[str, Any]]:
-        """
-        Generate highlights for the digest.
-
-        Tries LLM-based generation first, falls back to deterministic extraction.
-        Returns list of dicts with: title, insight, type
-        """
-        # Sort by relevance score descending
         sorted_summaries = sorted(
             summaries,
             key=lambda x: int(x.get('relevance_score', 0) or 0),
             reverse=True
         )
 
-        # Take top N for highlights
         top_summaries = sorted_summaries[:max_highlights]
 
-        # Try LLM-based highlight generation
         try:
             system_prompt = """You are creating highlight bullets for a research digest.
 
@@ -1445,7 +1300,6 @@ Focus: {user_info.get('goals', 'Research')}"""
                 max_tokens=1000
             )
 
-            # Parse JSON response
             response = response.strip()
             if response.startswith('```'):
                 response = response.split('```')[1]
@@ -1461,7 +1315,6 @@ Focus: {user_info.get('goals', 'Research')}"""
         except Exception as e:
             logfire.warn(f"LLM highlight generation failed, using fallback: {str(e)}")
 
-        # Deterministic fallback: extract from summaries directly
         highlights = []
         for s in top_summaries:
             title = (s.get('title', 'Unknown') or 'Unknown')[:80]
@@ -1486,33 +1339,23 @@ Focus: {user_info.get('goals', 'Research')}"""
         summaries: List[Dict[str, Any]],
         user_info: Dict[str, Any],
     ) -> DigestEmailData:
-        """
-        Build a stable DigestEmailData contract from summaries.
-
-        This is the data structure passed to Jinja2 templates for rendering.
-        Does NOT generate HTML - only structures the data.
-        """
         current_date = datetime.now().strftime('%A, %B %d, %Y')
 
-        # Separate and count content types
         papers = [s for s in summaries if s.get('type') == 'paper']
         news = [s for s in summaries if s.get('type') == 'news']
 
-        # Calculate stats
         stats = DigestStats(
             paper_count=len(papers),
             news_count=len(news),
             reading_time_minutes=(len(papers) * 5) + (len(news) * 3),
-            papers_processed=len(summaries) * 4,  # Approximate papers reviewed
+            papers_processed=len(summaries) * 4,
             articles_selected=len(summaries),
             time_saved_minutes=len(summaries) * 15,
         )
 
-        # Generate highlights
         highlights_raw = await self._generate_highlights(summaries, user_info)
 
         def importance_label(score: int) -> str:
-            """Map relevance score to importance label."""
             if score >= 90:
                 return "CRITICAL"
             if score >= 80:
@@ -1520,21 +1363,17 @@ Focus: {user_info.get('goals', 'Research')}"""
             return "NOTEWORTHY"
 
         def to_digest_article(s: Dict[str, Any]) -> DigestArticle:
-            """Convert summary dict to DigestArticle."""
             score = int(s.get('relevance_score', 0) or 0)
             content_type = ContentType.NEWS if s.get('type') == 'news' else ContentType.PAPER
 
-            # Get URL with fallbacks
             url = (
                 s.get('abstract_url') or
                 s.get('url') or
                 s.get('article_url') or
                 'https://example.com'
             )
-            # Convert HttpUrl to string if needed
             url = str(url)
 
-            # Get PDF URL for papers
             pdf_url = s.get('pdf_url')
             if pdf_url:
                 pdf_url = str(pdf_url)
@@ -1542,7 +1381,7 @@ Focus: {user_info.get('goals', 'Research')}"""
             return DigestArticle(
                 title=s.get('title', 'Unknown'),
                 type=content_type,
-                relevance_score=min(100, max(0, score)),  # Clamp to valid range
+                relevance_score=min(100, max(0, score)),
                 importance_label=importance_label(score),
                 summary=(s.get('summary') or '')[:300],
                 why_relevant=(s.get('why_relevant') or s.get('relevance_to_user') or '')[:200],
@@ -1552,7 +1391,6 @@ Focus: {user_info.get('goals', 'Research')}"""
                 source=s.get('source'),
             )
 
-        # Categorize articles by relevance score
         directly_relevant: List[DigestArticle] = []
         expand_knowledge: List[DigestArticle] = []
         quick_scan: List[DigestArticle] = []
@@ -1566,12 +1404,10 @@ Focus: {user_info.get('goals', 'Research')}"""
             else:
                 quick_scan.append(article)
 
-        # Sort each category by score descending
         directly_relevant.sort(key=lambda x: x.relevance_score, reverse=True)
         expand_knowledge.sort(key=lambda x: x.relevance_score, reverse=True)
         quick_scan.sort(key=lambda x: x.relevance_score, reverse=True)
 
-        # Convert highlights to HighlightItem objects
         highlights = []
         for h in (highlights_raw or [])[:5]:
             try:

@@ -1,15 +1,3 @@
-"""Tests for provider selection and API-surface handling in LLMClient.
-
-These tests never call a real API: ``AsyncOpenAI`` is replaced with a fake that
-records constructor kwargs and returns canned responses. They cover:
-
-- OpenAI default behavior (Responses API) is preserved.
-- Fireworks selection wires api_key/base_url/model and defaults to
-  chat_completions.
-- Fireworks without a key fails fast with a clear error.
-- chat_completions extraction reads ``choices[0].message.content``.
-- LLM_API_MODE override is honored.
-"""
 import asyncio
 from types import SimpleNamespace
 
@@ -20,9 +8,6 @@ from src import llm_client as llm_module
 from src.llm_client import LLMClient
 
 
-# --------------------------------------------------------------------------
-# Fakes for the OpenAI-compatible async client
-# --------------------------------------------------------------------------
 class _FakeResponses:
     def __init__(self, recorder):
         self._recorder = recorder
@@ -43,8 +28,6 @@ class _FakeChatCompletions:
 
 
 class FakeAsyncOpenAI:
-    """Records constructor kwargs and exposes fake responses/chat endpoints."""
-
     last_init_kwargs = None
 
     def __init__(self, **kwargs):
@@ -56,21 +39,16 @@ class FakeAsyncOpenAI:
 
 @pytest.fixture
 def fake_openai(monkeypatch):
-    """Patch AsyncOpenAI in the llm_client module with the recording fake."""
     FakeAsyncOpenAI.last_init_kwargs = None
     monkeypatch.setattr(llm_module, "AsyncOpenAI", FakeAsyncOpenAI)
     return FakeAsyncOpenAI
 
 
 def _set_provider(monkeypatch, **overrides):
-    """Override fields on the live settings singleton for the duration of a test."""
     for name, value in overrides.items():
         monkeypatch.setattr(config_module.settings, name, value, raising=False)
 
 
-# --------------------------------------------------------------------------
-# Provider selection
-# --------------------------------------------------------------------------
 def test_openai_provider_defaults(fake_openai, monkeypatch):
     _set_provider(
         monkeypatch,
@@ -84,9 +62,8 @@ def test_openai_provider_defaults(fake_openai, monkeypatch):
 
     assert client.provider == "openai"
     assert client.model == "gpt-4o"
-    assert client.api_mode == "responses"  # OpenAI default surface
+    assert client.api_mode == "responses"
     assert fake_openai.last_init_kwargs == {"api_key": "sk-openai"}
-    # No base_url override for OpenAI.
     assert "base_url" not in fake_openai.last_init_kwargs
 
 
@@ -104,7 +81,7 @@ def test_fireworks_provider_wires_base_url_and_model(fake_openai, monkeypatch):
 
     assert client.provider == "fireworks"
     assert client.model == "accounts/fireworks/models/llama-v3p1-70b-instruct"
-    assert client.api_mode == "chat_completions"  # Fireworks default surface
+    assert client.api_mode == "chat_completions"
     assert fake_openai.last_init_kwargs["api_key"] == "fw-secret"
     assert fake_openai.last_init_kwargs["base_url"] == "https://api.fireworks.ai/inference/v1"
 
@@ -144,7 +121,6 @@ def test_unsupported_provider_raises(fake_openai, monkeypatch):
 
 
 def test_api_mode_override_honored(fake_openai, monkeypatch):
-    # Force OpenAI to use chat_completions explicitly.
     _set_provider(
         monkeypatch,
         llm_provider="openai",
@@ -167,9 +143,6 @@ def test_invalid_api_mode_raises(fake_openai, monkeypatch):
         LLMClient()
 
 
-# --------------------------------------------------------------------------
-# Extraction paths
-# --------------------------------------------------------------------------
 def test_chat_completions_extraction(fake_openai, monkeypatch):
     _set_provider(
         monkeypatch,
@@ -199,7 +172,6 @@ def test_responses_extraction(fake_openai, monkeypatch):
     client = LLMClient()
 
     async def fake_create(**kwargs):
-        # Responses API combines system+user into a single input string.
         assert "sys" in kwargs["input"] and "user" in kwargs["input"]
         return SimpleNamespace(output_text="hello from openai")
 

@@ -1,5 +1,3 @@
-"""Integration tests for adapters around the existing digest services."""
-
 import asyncio
 from datetime import date
 

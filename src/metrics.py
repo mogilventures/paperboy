@@ -3,11 +3,8 @@ from functools import wraps
 import logfire
 
 class NewsMetrics:
-    """Track news fetching performance."""
-
     @staticmethod
     def track_api_call(api_name: str):
-        """Decorator to track API call metrics."""
         def decorator(func):
             @wraps(func)
             async def wrapper(*args, **kwargs):
@@ -37,7 +34,6 @@ class NewsMetrics:
 
     @staticmethod
     def track_content_extraction(func):
-        """Decorator specifically for tracking content extraction."""
         @wraps(func)
         async def wrapper(*args, **kwargs):
             start_time = time.time()
@@ -48,7 +44,6 @@ class NewsMetrics:
             try:
                 result = await func(*args, **kwargs)
                 
-                # Count articles and successful extractions
                 if isinstance(result, list):
                     articles_count = len(result)
                     successful_extractions = sum(
@@ -77,7 +72,6 @@ class NewsMetrics:
 
     @staticmethod
     def track_query_generation(func):
-        """Decorator for tracking query generation performance."""
         @wraps(func)
         async def wrapper(*args, **kwargs):
             start_time = time.time()

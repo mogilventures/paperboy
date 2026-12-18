@@ -1,34 +1,11 @@
 #!/usr/bin/env python3
-"""Tiny, fixture-only smoke harness for the configured LLM provider.
-
-Exercises ``LLMClient.rank_articles`` against a small SYNTHETIC ranking task so
-you can sanity-check a provider swap (OpenAI <-> Fireworks) end to end.
-
-Safety guardrails:
-- Uses only synthetic, public-shaped fixture data. No customer data, ever.
-- Skips cleanly (exit 0) when the selected provider has no API key configured,
-  so it is safe to run in CI or locally without credentials.
-- Performs a real API call ONLY when a key is present. It does not hardcode any
-  secret; credentials come from the environment / config.
-
-Usage:
-    # OpenAI (default)
-    python3 scripts/eval_provider_smoke.py
-
-    # Fireworks
-    LLM_PROVIDER=fireworks FIREWORKS_API_KEY=... \
-        FIREWORKS_MODEL=accounts/fireworks/models/gpt-oss-120b \
-        python3 scripts/eval_provider_smoke.py
-"""
 import asyncio
 import os
 import sys
 import time
 
-# Allow running from the repo root without installing the package.
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-# Synthetic fixtures — entirely fabricated, no real users or sources.
 SYNTHETIC_ARTICLES = [
     {
         "title": "Efficient Attention Mechanisms for Long-Context Transformers",

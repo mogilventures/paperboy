@@ -1,11 +1,3 @@
-"""Durable, backend-hosted orchestration for Paperboy's daily digest run.
-
-The orchestrator owns business sequencing while persistence, digest generation,
-source fetching, and email delivery are injected adapters. This keeps the daily
-workflow independently testable and avoids making HTTP calls back into the same
-FastAPI process.
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -144,8 +136,6 @@ class DigestEmailSender(Protocol):
 
 
 class DailyDigestOrchestrator:
-    """Run one idempotent source-date batch and isolate per-profile failures."""
-
     def __init__(
         self,
         *,
@@ -259,9 +249,6 @@ class DailyDigestOrchestrator:
                     and self._now() - delivery.email_attempted_at
                     >= self._email_idempotency_window
                 ):
-                    # Resend's key expires after 24 hours. An older unknown
-                    # receipt requires operator reconciliation rather than a
-                    # potentially duplicated customer email.
                     return "failed"
 
                 digest = None
@@ -292,8 +279,6 @@ class DailyDigestOrchestrator:
                     digest.task_id,
                     digest.html,
                 )
-                # Renew and validate the fenced run claim immediately before
-                # the only irreversible side effect.
                 await self._repository.heartbeat_run(source_date)
                 await self._repository.mark_delivery_sending(
                     source_date, profile.user_id
@@ -309,9 +294,6 @@ class DailyDigestOrchestrator:
                         source_date, profile.user_id, email_id
                     )
                 except Exception as exc:
-                    # Resend returned a provider receipt, so never downgrade
-                    # this to FAILED. Preserve ambiguity if the sent checkpoint
-                    # could not be committed; a later operator can reconcile it.
                     logger.exception(
                         "Email accepted but sent checkpoint failed",
                         extra={

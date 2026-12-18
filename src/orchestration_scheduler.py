@@ -1,5 +1,3 @@
-"""Small UTC scheduler for the always-on Fly.io application process."""
-
 from __future__ import annotations
 
 import asyncio
@@ -11,8 +9,6 @@ logger = logging.getLogger(__name__)
 
 
 class DailyOrchestrationScheduler:
-    """Check for the daily due date; database claiming supplies uniqueness."""
-
     def __init__(
         self,
         orchestrator: Any,

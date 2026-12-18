@@ -1,5 +1,3 @@
-"""Behavioral tests for daily source fetching and persistence."""
-
 import asyncio
 from typing import Any
 

@@ -1,5 +1,3 @@
-"""Adapters connecting orchestration to Paperboy's existing backend services."""
-
 from __future__ import annotations
 
 import asyncio
@@ -15,8 +13,6 @@ logger = logging.getLogger(__name__)
 
 
 class BackendSourceFetcher:
-    """Fetch daily sources through the existing service without self-HTTP."""
-
     def __init__(self, *, state_manager: Any, fetch_service: Any, timeout_seconds: int):
         self._state_manager = state_manager
         self._fetch_service = fetch_service
@@ -43,11 +39,6 @@ class BackendSourceFetcher:
             "arxiv_count": int(result.get("arxiv_count", 0)),
             "news_count": int(result.get("news_count", 0)),
         }
-        # The existing-source fast path returns before FetchSourcesService
-        # updates its task record, so make completion explicit and idempotent.
-        # This tracking checkpoint is nonessential once valid source counts
-        # have been returned; a transient database failure must not discard a
-        # successful fetch and abort every digest in the batch.
         try:
             await self._state_manager.update_fetch_task(
                 task_id, "completed", result=counts
@@ -62,8 +53,6 @@ class BackendSourceFetcher:
 
 
 class BackendDigestGenerator:
-    """Create and run a user-linked digest through the existing service."""
-
     def __init__(
         self, *, state_manager: Any, digest_service: Any, timeout_seconds: int
     ) -> None:
